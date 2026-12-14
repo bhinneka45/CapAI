@@ -8,10 +8,10 @@ Selanjutnya pakai menu **Pengaturan > Cek pembaruan** di aplikasi.
 
 ## Tahapan
 - [x] 1. Fondasi: impor video, pratinjau, ekspor, build otomatis
-- [ ] 2. Editor inti: timeline, potong, pisah, gabung, urungkan
-- [ ] 3. Ekspor cepat dan pengaturan ekspor
+- [x] 2. Editor inti: timeline, potong, pisah, gabung, urungkan
+- [ ] 3. Simpan proyek, catatan crash, pengaturan ekspor
 - [ ] 4. Teks, stiker, filter, transisi, kecepatan, musik
 - [ ] 5. Keyframe, chroma key, masking, layer
 - [ ] 6. Subtitle otomatis dan hapus latar
 
-`debug.keystore` hanya untuk build uji coba dan bersifat publik. Rilis nanti memakai kunci terpisah.
+Aturan proyek ada di `CLAUDE.md`. Kunci tanda tangan disimpan di GitHub Secrets, bukan di repo.

@@ -2,6 +2,7 @@ name: Build APK
 
 on:
   push:
+    paths-ignore: ["**.md"]
   workflow_dispatch:
 
 permissions:
@@ -32,9 +33,20 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: 8.14.3
+      - name: Siapkan kunci tanda tangan
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/capai.keystore"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/capai.keystore" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Secret KEYSTORE_BASE64 belum diisi. APK tidak diterbitkan."
+          fi
       - name: Tes dan build
         env:
           RUN_NUMBER: ${{ github.run_number }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
           export VERSION_CODE=$((RUN_NUMBER + 100))
           echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
@@ -46,11 +58,13 @@ jobs:
           grep -E "^e: |What went wrong|error:|FAILED|Could not|requires" -A3 build.log | head -60 |
             while IFS= read -r line; do echo "::error::$line"; done
       - uses: actions/upload-artifact@v4
+        if: env.KEYSTORE_FILE != ''
         with:
           name: CapAI-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
       - name: Terbitkan ke Releases
+        if: env.KEYSTORE_FILE != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

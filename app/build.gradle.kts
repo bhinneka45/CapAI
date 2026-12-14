@@ -14,17 +14,19 @@ android {
         targetSdk = 35
         // Di GitHub Actions angkanya naik tiap build, supaya aplikasi tahu ada versi baru.
         versionCode = System.getenv("VERSION_CODE")?.toInt() ?: 3
-        versionName = "0.3.0"
+        versionName = "0.3.1"
     }
 
-    // Kunci khusus build uji coba, supaya APK baru bisa menimpa yang lama.
-    // Jangan dipakai untuk rilis.
-    signingConfigs {
-        getByName("debug") {
-            storeFile = rootProject.file("debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+    // Kunci datang dari GitHub Secrets. Tanpa itu dipakai kunci debug bawaan, hanya untuk mengetes.
+    val keystorePath = System.getenv("KEYSTORE_FILE")
+    if (keystorePath != null) {
+        signingConfigs {
+            getByName("debug") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = "capai"
+                keyPassword = System.getenv("KEYSTORE_PASSWORD")
+            }
         }
     }
 
