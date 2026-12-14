@@ -71,6 +71,7 @@ class TimelineTest {
         assertEquals(1080 to 1920, outputSize(2160, 3840, 1080))
         assertEquals(1280 to 720, outputSize(1920, 1080, 720))
         assertEquals(1440 to 1080, outputSize(640, 480, 1080))
-        assertEquals(720 to 1280, outputSize(721, 1281, null).let { outputSize(it.first, it.second, 720) })
+        assertEquals(720 to 1280, outputSize(721, 1281, 720))
+        assertEquals(722 to 1282, outputSize(721, 1281, null))
     }
 }
