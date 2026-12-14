@@ -16,3 +16,9 @@ fun formatSize(bytes: Long): String {
     val mb = bytes.coerceAtLeast(0) / (1024.0 * 1024.0)
     return String.format(Locale.US, "%.1f", mb).replace('.', ',') + " MB"
 }
+
+/** Penunjuk waktu timeline, mis. "01:05.3". */
+fun formatTimecode(ms: Long): String {
+    val safe = ms.coerceAtLeast(0)
+    return String.format(Locale.US, "%02d:%02d.%d", safe / 60_000, safe / 1000 % 60, safe % 1000 / 100)
+}

@@ -2,210 +2,195 @@ package com.bhinneka.capai
 
 import android.app.Application
 import android.net.Uri
-import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.effect.Presentation
-import androidx.media3.transformer.Composition
-import androidx.media3.transformer.EditedMediaItem
-import androidx.media3.transformer.EditedMediaItemSequence
-import androidx.media3.transformer.Effects
-import androidx.media3.transformer.ExportException
-import androidx.media3.transformer.ExportResult
-import androidx.media3.transformer.ProgressHolder
-import androidx.media3.transformer.Transformer
-import java.io.File
+import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-sealed interface ExportState {
-    data object Idle : ExportState
-    data class Running(val percent: Int, val elapsedMs: Long) : ExportState
-    data object Saving : ExportState
-    data class Done(
-        val elapsedMs: Long,
-        val sizeBytes: Long,
-        val encoder: String?,
-        val convertedToSdr: Boolean,
-    ) : ExportState
-    data class Failed(val message: String) : ExportState
-}
-
 @OptIn(UnstableApi::class)
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
 
-    var videoUri by mutableStateOf<Uri?>(null)
+    var history by mutableStateOf(History())
         private set
-    var exportState by mutableStateOf<ExportState>(ExportState.Idle)
+    var positionMs by mutableLongStateOf(0L)
+        private set
+    var isPlaying by mutableStateOf(false)
+        private set
+    var message by mutableStateOf<String?>(null)
         private set
 
-    private var transformer: Transformer? = null
-    private var progressJob: Job? = null
-    private var outputFile: File? = null
+    val timeline: Timeline get() = history.present
+    val exporter = Exporter(application, viewModelScope)
+    val thumbnails = Thumbnails(application, viewModelScope)
+    val player: ExoPlayer = ExoPlayer.Builder(application).build()
 
-    val isBusy: Boolean
-        get() = exportState is ExportState.Running || exportState is ExportState.Saving
+    private var nextId = 1L
+    private var scrubbing = false
 
-    fun open(uri: Uri) {
-        if (isBusy) return
-        videoUri = uri
-        exportState = ExportState.Idle
-    }
-
-    fun export(quality: ExportQuality) {
-        val uri = videoUri ?: return
-        if (isBusy) return
-
-        val output = File(getApplication<Application>().cacheDir, "CapAI_${System.currentTimeMillis()}.mp4")
-        outputFile = output
-        val job = ExportJob(uri, quality, output, SystemClock.elapsedRealtime())
-        exportState = ExportState.Running(0, 0)
-
-        progressJob = viewModelScope.launch {
-            job.inputIsHdr = withContext(Dispatchers.IO) { isHdrVideo(getApplication(), uri) }
-            startAttempt(job, 0)
-            val holder = ProgressHolder()
-            var percent = 0
-            while (isActive) {
-                val current = transformer
-                percent = if (current?.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
-                    holder.progress
-                } else {
-                    percent
-                }
-                if (exportState is ExportState.Running) {
-                    exportState = ExportState.Running(percent, SystemClock.elapsedRealtime() - job.startedAt)
-                }
-                delay(200)
+    init {
+        player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+                if (!playing) syncPosition()
             }
-        }
-    }
 
-    private class ExportJob(
-        val uri: Uri,
-        val quality: ExportQuality,
-        val output: File,
-        val startedAt: Long,
-    ) {
-        var inputIsHdr = false
-        val errors = mutableListOf<String>()
-    }
-
-    /**
-     * Cara ekspor yang dicoba berurutan. Encoder H.264 tidak menerima HDR, jadi setiap
-     * encode ulang meminta HDR diubah ke SDR (tidak berpengaruh pada video SDR).
-     * Cara kedua dipakai kalau cara pertama gagal di HP tertentu.
-     */
-    private fun attemptsFor(quality: ExportQuality): List<Attempt> {
-        val openGl = Attempt(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL, encodeH264 = true)
-        val mediaCodec = Attempt(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC, encodeH264 = true)
-        return if (quality.shortSide == null) {
-            // "Asli": salin dulu apa adanya supaya HDR tetap utuh.
-            listOf(Attempt(Composition.HDR_MODE_KEEP_HDR, encodeH264 = false), openGl, mediaCodec)
-        } else {
-            listOf(openGl, mediaCodec)
-        }
-    }
-
-    private data class Attempt(val hdrMode: Int, val encodeH264: Boolean)
-
-    private fun startAttempt(job: ExportJob, index: Int) {
-        val attempts = attemptsFor(job.quality)
-        val attempt = attempts[index]
-        job.output.delete()
-
-        val videoEffects = job.quality.shortSide
-            ?.let { listOf(Presentation.createForShortSide(it)) }
-            ?: emptyList()
-        val item = EditedMediaItem.Builder(MediaItem.fromUri(job.uri))
-            .setEffects(Effects(emptyList(), videoEffects))
-            .build()
-        val composition = Composition.Builder(EditedMediaItemSequence.withAudioAndVideoFrom(listOf(item)))
-            .setHdrMode(attempt.hdrMode)
-            .build()
-
-        fun onAttemptFailed(reason: String) {
-            job.errors += reason
-            if (index + 1 < attempts.size) {
-                startAttempt(job, index + 1)
-            } else {
-                fail("Ekspor gagal.\n" + job.errors.distinct().joinToString("\n"))
+            override fun onPlayerError(error: PlaybackException) {
+                message = "Video tidak bisa diputar: ${error.errorCodeName}"
             }
-        }
-
-        val builder = Transformer.Builder(getApplication<Application>())
-            .addListener(object : Transformer.Listener {
-                override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                    finish(job, exportResult)
-                }
-
-                override fun onError(
-                    composition: Composition,
-                    exportResult: ExportResult,
-                    exportException: ExportException,
-                ) {
-                    val cause = exportException.cause?.message?.take(120).orEmpty()
-                    onAttemptFailed("${exportException.errorCodeName} $cause".trim())
-                }
-            })
-        if (attempt.encodeH264) builder.setVideoMimeType(MimeTypes.VIDEO_H264)
-
-        try {
-            transformer = builder.build().also { it.start(composition, job.output.absolutePath) }
-        } catch (e: RuntimeException) {
-            onAttemptFailed("Tidak bisa dimulai: ${e.message}")
-        }
-    }
-
-    fun cancel() {
-        if (exportState !is ExportState.Running) return
-        progressJob?.cancel()
-        transformer?.cancel()
-        transformer = null
-        outputFile?.delete()
-        exportState = ExportState.Idle
-    }
-
-    private fun finish(job: ExportJob, result: ExportResult) {
-        val output = job.output
-        val elapsedMs = SystemClock.elapsedRealtime() - job.startedAt
-        val convertedToSdr = job.inputIsHdr && result.videoEncoderName != null
-        progressJob?.cancel()
-        transformer = null
-        exportState = ExportState.Saving
-        val size = output.length()
+        })
         viewModelScope.launch {
-            exportState = try {
-                withContext(Dispatchers.IO) { saveToGallery(getApplication(), output) }
-                ExportState.Done(elapsedMs, size, result.videoEncoderName, convertedToSdr)
-            } catch (e: Exception) {
-                ExportState.Failed("Gagal menyimpan ke Galeri: ${e.message}")
-            } finally {
-                output.delete()
+            while (isActive) {
+                if (player.isPlaying && !scrubbing) syncPosition()
+                delay(33)
             }
         }
     }
 
-    private fun fail(message: String) {
-        progressJob?.cancel()
-        transformer = null
-        outputFile?.delete()
-        exportState = ExportState.Failed(message)
+    fun import(uris: List<Uri>) {
+        if (uris.isEmpty() || exporter.isBusy) return
+        pause()
+        viewModelScope.launch {
+            val ids = uris.map { nextId++ }
+            val loaded = withContext(Dispatchers.IO) {
+                uris.zip(ids).mapNotNull { (uri, id) -> loadClip(getApplication(), uri, id) }
+            }
+            val skipped = uris.size - loaded.size
+            message = if (skipped > 0) "$skipped video tidak bisa dibaca dan dilewati." else null
+            if (loaded.isNotEmpty()) {
+                val insertAt = timeline.durationMs
+                apply(timeline.add(loaded), insertAt)
+            }
+        }
+    }
+
+    fun split() = apply(timeline.split(positionMs, nextId++), positionMs)
+
+    fun trimStart() {
+        // Sesudah dipotong, posisi pindah ke awal klip yang sama.
+        val cursor = timeline.locate(positionMs) ?: return
+        apply(timeline.trimStart(positionMs), timeline.startOf(cursor.index))
+    }
+
+    fun trimEnd() = apply(timeline.trimEnd(positionMs), positionMs)
+
+    fun deleteCurrent() {
+        val cursor = timeline.locate(positionMs) ?: return
+        apply(timeline.delete(cursor.index), timeline.startOf(cursor.index))
+    }
+
+    /** Memindahkan klip di posisi sekarang satu langkah ke kiri (-1) atau kanan (+1). */
+    fun moveCurrent(step: Int) {
+        val cursor = timeline.locate(positionMs) ?: return
+        val target = cursor.index + step
+        val next = timeline.move(cursor.index, target)
+        if (next !== timeline) apply(next, next.startOf(target) + cursor.offsetMs)
+    }
+
+    fun undo() = restore(history.undo())
+
+    fun redo() = restore(history.redo())
+
+    fun togglePlay() {
+        if (player.isPlaying) {
+            pause()
+        } else if (timeline.clips.isNotEmpty() && !exporter.isBusy) {
+            if (positionMs >= timeline.durationMs - END_TOLERANCE_MS) seek(0)
+            player.play()
+        }
+    }
+
+    fun pause() = player.pause()
+
+    fun startScrub() {
+        scrubbing = true
+        pause()
+        player.setScrubbingModeEnabled(true)
+    }
+
+    fun endScrub() {
+        if (!scrubbing) return
+        scrubbing = false
+        player.setScrubbingModeEnabled(false)
+        seek(positionMs)
+    }
+
+    fun seek(target: Long) {
+        positionMs = target.coerceIn(0, timeline.durationMs)
+        val cursor = timeline.locate(positionMs) ?: return
+        player.seekTo(cursor.index, cursor.offsetMs)
+    }
+
+    private fun apply(next: Timeline, newPosition: Long) {
+        if (exporter.isBusy) return
+        if (next == timeline) {
+            message = "Geser garis putih agak ke tengah klip dulu."
+            return
+        }
+        message = null
+        history = history.push(next)
+        reload(newPosition)
+    }
+
+    private fun restore(next: History) {
+        if (exporter.isBusy || next === history) return
+        message = null
+        history = next
+        reload(positionMs)
+    }
+
+    /** Menyusun ulang daftar putar setelah timeline berubah. */
+    private fun reload(newPosition: Long) {
+        exporter.reset()
+        player.pause()
+        player.setMediaItems(
+            timeline.clips.map { clip ->
+                MediaItem.Builder()
+                    .setUri(clip.uri)
+                    .setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(clip.startMs)
+                            .setEndPositionMs(clip.endMs)
+                            .build(),
+                    )
+                    .build()
+            },
+        )
+        player.prepare()
+        seek(newPosition)
+    }
+
+    private fun syncPosition() {
+        if (scrubbing || timeline.clips.isEmpty()) return
+        if (player.playbackState == Player.STATE_ENDED) {
+            positionMs = timeline.durationMs
+            return
+        }
+        val index = player.currentMediaItemIndex
+        if (index in timeline.clips.indices) {
+            val offset = player.currentPosition.coerceIn(0, timeline.clips[index].durationMs)
+            positionMs = timeline.startOf(index) + offset
+        }
     }
 
     override fun onCleared() {
-        transformer?.cancel()
-        outputFile?.delete()
+        exporter.release()
+        player.release()
+    }
+
+    private companion object {
+        const val END_TOLERANCE_MS = 50L
     }
 }

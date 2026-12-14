@@ -7,7 +7,7 @@ Editor video Android (Kotlin, Jetpack Compose, Media3). Dikerjakan bertahap.
 2. Unduh **CapAI-apk** di bagian *Artifacts*, ekstrak, lalu pasang `app-debug.apk`.
 
 ## Tahapan
-- [ ] 1. Fondasi: impor video, pratinjau, ekspor, build otomatis
+- [x] 1. Fondasi: impor video, pratinjau, ekspor, build otomatis
 - [ ] 2. Editor inti: timeline, potong, pisah, gabung, urungkan
 - [ ] 3. Ekspor cepat dan pengaturan ekspor
 - [ ] 4. Teks, stiker, filter, transisi, kecepatan, musik
