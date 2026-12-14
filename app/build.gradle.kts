@@ -12,8 +12,9 @@ android {
         applicationId = "com.bhinneka.capai"
         minSdk = 29
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.2.0"
+        // Di GitHub Actions angkanya naik tiap build, supaya aplikasi tahu ada versi baru.
+        versionCode = System.getenv("VERSION_CODE")?.toInt() ?: 3
+        versionName = "0.3.0"
     }
 
     // Kunci khusus build uji coba, supaya APK baru bisa menimpa yang lama.
@@ -29,6 +30,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {
@@ -53,6 +55,7 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.11.0")
+    implementation("androidx.core:core:1.16.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
 
     testImplementation("junit:junit:4.13.2")

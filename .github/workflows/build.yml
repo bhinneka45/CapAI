@@ -5,7 +5,11 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write # untuk menerbitkan APK ke halaman Releases
+
+# Build diantrekan supaya rilis terbit berurutan.
+concurrency:
+  group: build-apk
 
 jobs:
   build:
@@ -29,7 +33,11 @@ jobs:
         with:
           gradle-version: 8.14.3
       - name: Tes dan build
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
+          export VERSION_CODE=$((RUN_NUMBER + 100))
+          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
           set -o pipefail
           gradle --no-daemon testDebugUnitTest assembleDebug 2>&1 | tee build.log
       - name: Tampilkan ringkasan galat
@@ -42,3 +50,14 @@ jobs:
           name: CapAI-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - name: Terbitkan ke Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          cp app/build/outputs/apk/debug/app-debug.apk CapAI.apk
+          notes=$(git log -1 --format=%s)
+          jq -n --argjson code "$VERSION_CODE" --arg name "$name" --arg notes "$notes" \
+            '{versionCode: $code, versionName: $name, notes: $notes}' > version.json
+          gh release create "build-$VERSION_CODE" CapAI.apk version.json --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "CapAI $name (build $VERSION_CODE)" --notes "$notes" --latest

@@ -3,8 +3,8 @@
 Editor video Android (Kotlin, Jetpack Compose, Media3). Dikerjakan bertahap.
 
 ## Mengunduh APK
-1. Buka tab **Actions**, pilih run **Build APK** terbaru yang centang hijau.
-2. Unduh **CapAI-apk** di bagian *Artifacts*, ekstrak, lalu pasang `app-debug.apk`.
+Pasang pertama kali dari [rilis terbaru](https://github.com/bhinneka45/CapAI/releases/latest/download/CapAI.apk).
+Selanjutnya pakai menu **Pengaturan > Cek pembaruan** di aplikasi.
 
 ## Tahapan
 - [x] 1. Fondasi: impor video, pratinjau, ekspor, build otomatis

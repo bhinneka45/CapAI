@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -46,6 +47,7 @@ import androidx.media3.ui.PlayerView
 @Composable
 fun EditorScreen(model: EditorViewModel = viewModel()) {
     var showExport by rememberSaveable { mutableStateOf(false) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) {
         model.import(it)
     }
@@ -78,7 +80,9 @@ fun EditorScreen(model: EditorViewModel = viewModel()) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("CapAI 0.2.0", style = MaterialTheme.typography.titleMedium)
+                Text("CapAI", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { showSettings = true }) { Text("Pengaturan") }
                 Button(
                     onClick = {
                         model.pause()
@@ -152,6 +156,14 @@ fun EditorScreen(model: EditorViewModel = viewModel()) {
     }
 
     if (showExport) ExportDialog(model) { showExport = false }
+    if (showSettings) {
+        SettingsDialog(model.updater) { showSettings = false }
+    } else if (!showExport && model.updater.shouldPrompt) {
+        UpdatePrompt(model.updater) {
+            model.pause()
+            showSettings = true
+        }
+    }
 }
 
 @Composable

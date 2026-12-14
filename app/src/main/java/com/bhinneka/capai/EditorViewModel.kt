@@ -35,12 +35,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     val timeline: Timeline get() = history.present
     val exporter = Exporter(application, viewModelScope)
     val thumbnails = Thumbnails(application, viewModelScope)
+    val updater = Updater(application, viewModelScope)
     val player: ExoPlayer = ExoPlayer.Builder(application).build()
 
     private var nextId = 1L
     private var scrubbing = false
 
     init {
+        if (updater.autoCheck) updater.check(silent = true)
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
