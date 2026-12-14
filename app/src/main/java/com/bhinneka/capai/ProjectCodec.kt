@@ -1,0 +1,56 @@
+package com.bhinneka.capai
+
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+
+/** Mengubah timeline menjadi teks JSON dan sebaliknya. */
+object ProjectCodec {
+    private const val VERSION = 1
+
+    fun encode(timeline: Timeline): String {
+        val clips = JSONArray()
+        timeline.clips.forEach { clip ->
+            clips.put(
+                JSONObject()
+                    .put("id", clip.id)
+                    .put("uri", clip.uri)
+                    .put("sourceDurationMs", clip.sourceDurationMs)
+                    .put("width", clip.width)
+                    .put("height", clip.height)
+                    .put("hdr", clip.isHdr)
+                    .put("fps", clip.fps)
+                    .put("startMs", clip.startMs)
+                    .put("endMs", clip.endMs),
+            )
+        }
+        return JSONObject().put("version", VERSION).put("clips", clips).toString()
+    }
+
+    /** Null kalau berkasnya rusak atau dibuat oleh versi aplikasi yang lebih baru. */
+    fun decode(text: String): Timeline? = try {
+        val json = JSONObject(text)
+        val array = json.getJSONArray("clips")
+        val clips = (0 until array.length()).map { index ->
+            val item = array.getJSONObject(index)
+            Clip(
+                id = item.getLong("id"),
+                uri = item.getString("uri"),
+                sourceDurationMs = item.getLong("sourceDurationMs"),
+                width = item.getInt("width"),
+                height = item.getInt("height"),
+                isHdr = item.optBoolean("hdr"),
+                fps = item.optInt("fps", 30),
+                startMs = item.getLong("startMs"),
+                endMs = item.getLong("endMs"),
+            )
+        }
+        val valid = clips.all {
+            it.startMs >= 0 && it.endMs > it.startMs && it.endMs <= it.sourceDurationMs &&
+                it.width > 0 && it.height > 0
+        }
+        if (json.getInt("version") == VERSION && valid) Timeline(clips) else null
+    } catch (e: JSONException) {
+        null
+    }
+}

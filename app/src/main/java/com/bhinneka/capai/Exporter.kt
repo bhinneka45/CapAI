@@ -6,11 +6,14 @@ import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
@@ -18,6 +21,7 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,7 +60,7 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
 
     private class Task(
         val clips: List<Clip>,
-        val quality: ExportQuality,
+        val settings: ExportSettings,
         val output: File,
         val startedAt: Long,
     ) {
@@ -69,11 +73,11 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
         if (!isBusy) state = ExportState.Idle
     }
 
-    fun start(timeline: Timeline, quality: ExportQuality) {
+    fun start(timeline: Timeline, settings: ExportSettings) {
         if (isBusy || timeline.clips.isEmpty()) return
         val output = File(context.cacheDir, "CapAI_${System.currentTimeMillis()}.mp4")
         outputFile = output
-        val task = Task(timeline.clips, quality, output, SystemClock.elapsedRealtime())
+        val task = Task(timeline.clips, settings, output, SystemClock.elapsedRealtime())
         state = ExportState.Running(0, 0)
         startAttempt(task, 0)
 
@@ -112,9 +116,7 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
     private fun attemptsFor(task: Task): List<Attempt> {
         val openGl = Attempt(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL, encode = true)
         val mediaCodec = Attempt(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC, encode = true)
-        // Menyalin tanpa encode hanya aman untuk satu klip utuh pada kualitas "Asli".
-        val canCopy = task.quality.shortSide == null && task.clips.size == 1 && !task.clips[0].isTrimmed
-        return if (canCopy) {
+        return if (task.settings.allowsCopy(task.clips)) {
             listOf(Attempt(Composition.HDR_MODE_KEEP_HDR, encode = false), openGl, mediaCodec)
         } else {
             listOf(openGl, mediaCodec)
@@ -123,12 +125,12 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
 
     private fun composition(task: Task, attempt: Attempt): Composition {
         val first = task.clips.first()
-        val (width, height) = outputSize(first.width, first.height, task.quality.shortSide)
+        val (width, height) = outputSize(first.width, first.height, task.settings.quality.shortSide)
         // Semua klip disamakan ukurannya; yang rasionya beda diberi bingkai hitam.
-        val videoEffects = if (attempt.encode) {
-            listOf(Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT))
-        } else {
-            emptyList()
+        val videoEffects = buildList<Effect> {
+            if (!attempt.encode) return@buildList
+            task.settings.fps.limit?.let { add(FrameDropEffect.createDefaultFrameDropEffect(it.toFloat())) }
+            add(Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT))
         }
         val items = task.clips.map { clip ->
             val media = MediaItem.Builder().setUri(clip.uri)
@@ -178,7 +180,18 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
                     onAttemptFailed("${exportException.errorCodeName} $cause".trim())
                 }
             })
-        if (attempt.encode) builder.setVideoMimeType(MimeTypes.VIDEO_H264)
+        if (attempt.encode) {
+            builder.setVideoMimeType(MimeTypes.VIDEO_H264)
+            task.settings.videoBitrate(task.clips)?.let { bitrate ->
+                builder.setEncoderFactory(
+                    DefaultEncoderFactory.Builder(context)
+                        .setRequestedVideoEncoderSettings(
+                            VideoEncoderSettings.Builder().setBitrate(bitrate).build(),
+                        )
+                        .build(),
+                )
+            }
+        }
 
         try {
             transformer = builder.build().also {
@@ -212,6 +225,7 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
         progressJob?.cancel()
         transformer = null
         outputFile?.delete()
+        CrashLog.record(context, "Ekspor", message)
         state = ExportState.Failed(message)
     }
 }

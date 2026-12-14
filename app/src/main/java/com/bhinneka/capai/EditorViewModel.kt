@@ -1,6 +1,8 @@
 package com.bhinneka.capai
 
 import android.app.Application
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
@@ -14,6 +16,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import java.io.IOException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -38,11 +42,19 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     val updater = Updater(application, viewModelScope)
     val player: ExoPlayer = ExoPlayer.Builder(application).build()
 
+    var exportSettings by mutableStateOf(ExportSettings())
+        private set
+
+    private val store = ProjectStore(application)
+    private val preferences = application.getSharedPreferences("ekspor", Context.MODE_PRIVATE)
     private var nextId = 1L
+    private var restoring: Job? = null
     private var scrubbing = false
 
     init {
         if (updater.autoCheck) updater.check(silent = true)
+        exportSettings = loadSettings()
+        restoring = restoreProject()
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
@@ -61,10 +73,61 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun restoreProject() = viewModelScope.launch {
+        val loaded = withContext(Dispatchers.IO) { store.load() }
+        message = loaded.problem
+        if (loaded.timeline.clips.isEmpty()) return@launch
+        nextId = loaded.timeline.clips.maxOf { it.id } + 1
+        // Tidak disimpan ulang: klip yang hilang sementara tetap ada di berkas sampai ada editan baru.
+        history = History(loaded.timeline)
+        reload(0)
+    }
+
+    private fun save() {
+        try {
+            store.save(timeline)
+        } catch (e: IOException) {
+            message = "Proyek gagal disimpan: ${e.message}"
+            CrashLog.record(getApplication(), "Simpan proyek", e.stackTraceToString())
+        }
+    }
+
+    /** Mengosongkan timeline. Masih bisa dibatalkan dengan Urungkan. */
+    fun newProject() {
+        if (timeline.clips.isNotEmpty()) apply(Timeline(), 0)
+    }
+
+    fun changeExportSettings(settings: ExportSettings) {
+        exportSettings = settings
+        preferences.edit()
+            .putString("resolusi", settings.quality.name)
+            .putString("fps", settings.fps.name)
+            .putString("bitrate", settings.bitrate.name)
+            .apply()
+    }
+
+    private fun loadSettings(): ExportSettings {
+        val defaults = ExportSettings()
+        fun read(key: String) = preferences.getString(key, null)
+        return ExportSettings(
+            ExportQuality.entries.firstOrNull { it.name == read("resolusi") } ?: defaults.quality,
+            ExportFps.entries.firstOrNull { it.name == read("fps") } ?: defaults.fps,
+            ExportBitrate.entries.firstOrNull { it.name == read("bitrate") } ?: defaults.bitrate,
+        )
+    }
+
     fun import(uris: List<Uri>) {
         if (uris.isEmpty() || exporter.isBusy) return
         pause()
         viewModelScope.launch {
+            restoring?.join()
+            // Supaya video masih bisa dibuka setelah aplikasi ditutup.
+            uris.forEach { uri ->
+                runCatching {
+                    getApplication<Application>().contentResolver
+                        .takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }
             val ids = uris.map { nextId++ }
             val loaded = withContext(Dispatchers.IO) {
                 uris.zip(ids).mapNotNull { (uri, id) -> loadClip(getApplication(), uri, id) }
@@ -143,6 +206,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
         message = null
         history = history.push(next)
+        save()
         reload(newPosition)
     }
 
@@ -150,6 +214,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (exporter.isBusy || next === history) return
         message = null
         history = next
+        save()
         reload(positionMs)
     }
 

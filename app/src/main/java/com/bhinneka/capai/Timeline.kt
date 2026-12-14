@@ -8,6 +8,7 @@ data class Clip(
     val width: Int,
     val height: Int,
     val isHdr: Boolean = false,
+    val fps: Int = 30,
     val startMs: Long = 0,
     val endMs: Long = sourceDurationMs,
 ) {

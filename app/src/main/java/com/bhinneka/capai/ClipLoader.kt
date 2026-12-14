@@ -20,7 +20,8 @@ fun loadClip(context: Context, uri: Uri, id: Long): Clip? {
         if (duration < Timeline.MIN_CLIP_MS || width <= 0 || height <= 0) {
             null
         } else {
-            Clip(id, uri.toString(), duration, width, height, isHdrVideo(context, uri))
+            val video = readVideoTrack(context, uri)
+            Clip(id, uri.toString(), duration, width, height, video.isHdr, video.fps)
         }
     } catch (e: Exception) {
         null
@@ -29,21 +30,35 @@ fun loadClip(context: Context, uri: Uri, id: Long): Clip? {
     }
 }
 
-/** True kalau trek video memakai transfer HDR (PQ untuk HDR10/HDR10+, atau HLG). */
-private fun isHdrVideo(context: Context, uri: Uri): Boolean {
+private data class VideoTrack(val isHdr: Boolean = false, val fps: Int = 30)
+
+/** HDR berarti transfer PQ (HDR10/HDR10+) atau HLG. */
+private fun readVideoTrack(context: Context, uri: Uri): VideoTrack {
     val extractor = MediaExtractor()
     return try {
         extractor.setDataSource(context, uri, null)
-        (0 until extractor.trackCount).any { index ->
-            val format = extractor.getTrackFormat(index)
-            format.getString(MediaFormat.KEY_MIME).orEmpty().startsWith("video/") &&
-                format.containsKey(MediaFormat.KEY_COLOR_TRANSFER) &&
-                format.getInteger(MediaFormat.KEY_COLOR_TRANSFER).let {
-                    it == MediaFormat.COLOR_TRANSFER_ST2084 || it == MediaFormat.COLOR_TRANSFER_HLG
-                }
+        val format = (0 until extractor.trackCount)
+            .map { extractor.getTrackFormat(it) }
+            .firstOrNull { it.getString(MediaFormat.KEY_MIME).orEmpty().startsWith("video/") }
+            ?: return VideoTrack()
+        val transfer = if (format.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) {
+            format.getInteger(MediaFormat.KEY_COLOR_TRANSFER)
+        } else {
+            0
         }
+        // Tipe nilai fps berbeda antar perangkat (Int atau Float).
+        val fps = if (format.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+            runCatching { format.getInteger(MediaFormat.KEY_FRAME_RATE) }
+                .getOrElse { format.getFloat(MediaFormat.KEY_FRAME_RATE).toInt() }
+        } else {
+            30
+        }
+        VideoTrack(
+            isHdr = transfer == MediaFormat.COLOR_TRANSFER_ST2084 || transfer == MediaFormat.COLOR_TRANSFER_HLG,
+            fps = fps.coerceIn(1, 240),
+        )
     } catch (e: Exception) {
-        false // Hanya untuk keterangan di layar.
+        VideoTrack() // Hanya keterangan tambahan; video tetap bisa dipakai.
     } finally {
         extractor.release()
     }

@@ -14,7 +14,7 @@ android {
         targetSdk = 35
         // Di GitHub Actions angkanya naik tiap build, supaya aplikasi tahu ada versi baru.
         versionCode = System.getenv("VERSION_CODE")?.toInt() ?: 3
-        versionName = "0.3.1"
+        versionName = "0.4.0"
     }
 
     // Kunci datang dari GitHub Secrets. Tanpa itu dipakai kunci debug bawaan, hanya untuk mengetes.
@@ -61,4 +61,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
 
     testImplementation("junit:junit:4.13.2")
+    // org.json bawaan Android hanya tiruan kosong di tes JVM.
+    testImplementation("org.json:json:20240303")
 }

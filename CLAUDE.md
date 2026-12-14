@@ -21,6 +21,10 @@ Jawab dan tulis teks antarmuka dalam bahasa Indonesia.
 - `Timeline.kt`: model klip dan riwayat. Kotlin murni, tanpa Android, wajib bertes.
 - `EditorViewModel.kt`: status editor dan pemutar. `TimelineView.kt`: gambar timeline.
 - `Exporter.kt`: ekspor dengan Media3 Transformer. `GalleryStore.kt`: simpan ke Galeri.
+- `ProjectCodec.kt` (murni, bertes) dan `ProjectStore.kt`: proyek tersimpan otomatis.
+  Kalau bentuk `Clip` berubah, proyek versi lama harus tetap bisa dibuka.
+- `ExportSettings.kt`: pilihan resolusi, fps, dan bitrate.
+- `CrashLog.kt`: catatan galat di HP.
 - `Updater.kt` dan `SettingsDialog.kt`: pembaruan dari halaman Releases.
 - Tes ada di `app/src/test/java/com/bhinneka/capai/`.
 
@@ -49,7 +53,7 @@ Jawab dan tulis teks antarmuka dalam bahasa Indonesia.
 ## Checklist 6 lapis
 1. Rules file: file ini. Perbarui kalau aturan atau struktur berubah.
 2. Test: logika timeline sudah. Ekspor tetap dites di HP.
-3. Database: simpan proyek di HP (tahap 3).
+3. Database: satu proyek tersimpan di HP (`proyek.json`).
 4. Rahasia: kunci di GitHub Secrets.
 5. Deploy: Releases dan pembaruan dari aplikasi.
-6. Monitoring: catatan crash di HP dengan tombol bagikan (tahap 3).
+6. Monitoring: catatan galat di HP dengan tombol bagikan (crash native tidak tercatat).
