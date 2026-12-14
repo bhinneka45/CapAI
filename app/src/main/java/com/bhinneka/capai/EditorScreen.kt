@@ -247,12 +247,13 @@ private fun ExportStatus(state: ExportState) {
             LinearProgressIndicator(progress = { state.percent / 100f }, modifier = Modifier.fillMaxWidth())
             Text("Mengekspor ${state.percent}% · ${formatElapsed(state.elapsedMs)}")
         }
-        ExportState.Saving -> Text("Menyimpan ke Galeri…")
+        ExportState.Saving -> Text("Memeriksa hasil dan menyimpan…")
         is ExportState.Done -> Text(
             "Tersimpan di Movies/CapAI\n" +
                 "Waktu: ${formatElapsed(state.elapsedMs)} · ${formatSize(state.sizeBytes)}\n" +
                 "Encoder: ${state.encoder ?: "tidak dipakai (disalin tanpa encode ulang)"}" +
-                if (state.convertedToSdr) "\nVideo HDR diubah ke SDR." else "",
+                (if (state.convertedToSdr) "\nVideo HDR diubah ke SDR." else "") +
+                state.resolution?.let { "\nResolusi: $it" }.orEmpty(),
         )
         is ExportState.Failed -> Text(state.message, color = MaterialTheme.colorScheme.error)
     }

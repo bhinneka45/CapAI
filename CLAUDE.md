@@ -47,6 +47,9 @@ Jawab dan tulis teks antarmuka dalam bahasa Indonesia.
 
 ## Catatan teknis
 - Encoder H.264 tidak menerima HDR: setiap encode ulang harus tone-map ke SDR.
+- Encoder bisa "berhasil" tetapi menulis gambar hitam (terlihat di 4K, Poco X8 Pro Max), jadi
+  hasil selalu diperiksa (`OutputCheck.kt`) sebelum disimpan.
+- Jangan pakai `FrameDropEffect` bawaan (androidx/media#3534); pakai `FrameLimitEffect`.
 - "Asli" hanya disalin tanpa encode kalau satu klip utuh.
 - Belum diuji khusus: gabungan klip HDR dengan SDR, dan klip beda rasio.
 

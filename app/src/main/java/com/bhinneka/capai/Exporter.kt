@@ -10,7 +10,6 @@ import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
@@ -40,6 +39,7 @@ sealed interface ExportState {
         val sizeBytes: Long,
         val encoder: String?,
         val convertedToSdr: Boolean,
+        val resolution: String?,
     ) : ExportState
     data class Failed(val message: String) : ExportState
 }
@@ -67,7 +67,8 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
         val errors = mutableListOf<String>()
     }
 
-    private data class Attempt(val hdrMode: Int, val encode: Boolean)
+    /** [videoMimeType] null berarti disalin tanpa encode. */
+    private data class Attempt(val hdrMode: Int, val videoMimeType: String?)
 
     fun reset() {
         if (!isBusy) state = ExportState.Idle
@@ -110,16 +111,24 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
     }
 
     /**
-     * Cara ekspor yang dicoba berurutan. Encoder H.264 tidak menerima HDR, jadi setiap
-     * encode ulang meminta HDR diubah ke SDR (tidak berpengaruh pada video SDR).
+     * Cara ekspor yang dicoba berurutan. Video HDR diubah ke SDR; video biasa tidak
+     * dilewatkan jalur ubah warna sama sekali. HEVC menjadi cadangan kalau H.264 gagal
+     * atau menghasilkan gambar hitam.
      */
     private fun attemptsFor(task: Task): List<Attempt> {
-        val openGl = Attempt(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL, encode = true)
-        val mediaCodec = Attempt(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC, encode = true)
-        return if (task.settings.allowsCopy(task.clips)) {
-            listOf(Attempt(Composition.HDR_MODE_KEEP_HDR, encode = false), openGl, mediaCodec)
+        val hdr = task.clips.any { it.isHdr }
+        val mode = if (hdr) {
+            Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL
         } else {
-            listOf(openGl, mediaCodec)
+            Composition.HDR_MODE_KEEP_HDR
+        }
+        return buildList {
+            if (task.settings.allowsCopy(task.clips)) add(Attempt(Composition.HDR_MODE_KEEP_HDR, null))
+            add(Attempt(mode, MimeTypes.VIDEO_H264))
+            if (hdr) {
+                add(Attempt(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC, MimeTypes.VIDEO_H264))
+            }
+            add(Attempt(mode, MimeTypes.VIDEO_H265))
         }
     }
 
@@ -127,11 +136,6 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
         val first = task.clips.first()
         val (width, height) = outputSize(first.width, first.height, task.settings.quality.shortSide)
         // Semua klip disamakan ukurannya; yang rasionya beda diberi bingkai hitam.
-        val videoEffects = buildList<Effect> {
-            if (!attempt.encode) return@buildList
-            task.settings.fps.limit?.let { add(FrameDropEffect.createDefaultFrameDropEffect(it.toFloat())) }
-            add(Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT))
-        }
         val items = task.clips.map { clip ->
             val media = MediaItem.Builder().setUri(clip.uri)
             if (clip.isTrimmed) {
@@ -141,6 +145,12 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
                         .setEndPositionMs(clip.endMs)
                         .build(),
                 )
+            }
+            val videoEffects = buildList<Effect> {
+                if (attempt.videoMimeType == null) return@buildList
+                val limit = task.settings.fps.limit
+                if (limit != null && clip.fps > limit) add(FrameLimitEffect(limit))
+                add(Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT))
             }
             EditedMediaItem.Builder(media.build())
                 .setEffects(Effects(emptyList(), videoEffects))
@@ -168,7 +178,7 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
         val builder = Transformer.Builder(context)
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                    finish(task, exportResult)
+                    finish(task, exportResult, ::onAttemptFailed)
                 }
 
                 override fun onError(
@@ -180,8 +190,8 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
                     onAttemptFailed("${exportException.errorCodeName} $cause".trim())
                 }
             })
-        if (attempt.encode) {
-            builder.setVideoMimeType(MimeTypes.VIDEO_H264)
+        if (attempt.videoMimeType != null) {
+            builder.setVideoMimeType(attempt.videoMimeType)
             task.settings.videoBitrate(task.clips)?.let { bitrate ->
                 builder.setEncoderFactory(
                     DefaultEncoderFactory.Builder(context)
@@ -202,23 +212,49 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
         }
     }
 
-    private fun finish(task: Task, result: ExportResult) {
+    private fun finish(task: Task, result: ExportResult, retry: (String) -> Unit) {
         val elapsedMs = SystemClock.elapsedRealtime() - task.startedAt
-        val convertedToSdr = task.clips.any { it.isHdr } && result.videoEncoderName != null
-        progressJob?.cancel()
         transformer = null
         state = ExportState.Saving
-        val size = task.output.length()
         scope.launch {
+            val black = withContext(Dispatchers.IO) {
+                hasBlackFrames(context, task.output.absolutePath, Timeline(task.clips))
+            }
+            if (black) {
+                val problem = "Hasil hitam (${result.videoEncoderName ?: "salinan"}, ${result.width}x${result.height})"
+                CrashLog.record(context, "Ekspor", problem)
+                state = ExportState.Running(0, elapsedMs)
+                retry(problem)
+                return@launch
+            }
+            progressJob?.cancel()
+            val size = task.output.length()
             state = try {
                 withContext(Dispatchers.IO) { saveToGallery(context, task.output) }
-                ExportState.Done(elapsedMs, size, result.videoEncoderName, convertedToSdr)
+                ExportState.Done(
+                    elapsedMs,
+                    size,
+                    result.videoEncoderName,
+                    convertedToSdr = task.clips.any { it.isHdr } && result.videoEncoderName != null,
+                    resolution = resolutionNote(task, result),
+                )
             } catch (e: Exception) {
                 ExportState.Failed("Gagal menyimpan ke Galeri: ${e.message}")
             } finally {
                 task.output.delete()
             }
         }
+    }
+
+    /** Encoder boleh menurunkan resolusi diam-diam, jadi ukuran sebenarnya selalu ditampilkan. */
+    private fun resolutionNote(task: Task, result: ExportResult): String? {
+        if (result.width <= 0 || result.height <= 0) return null
+        val first = task.clips.first()
+        val wanted = outputSize(first.width, first.height, task.settings.quality.shortSide)
+        val actual = "${minOf(result.width, result.height)}x${maxOf(result.width, result.height)}"
+        val lowered = result.videoEncoderName != null &&
+            minOf(result.width, result.height) < minOf(wanted.first, wanted.second)
+        return if (lowered) "$actual (diturunkan oleh encoder HP)" else actual
     }
 
     private fun fail(message: String) {
