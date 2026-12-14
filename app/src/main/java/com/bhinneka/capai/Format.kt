@@ -1,0 +1,18 @@
+package com.bhinneka.capai
+
+import java.util.Locale
+
+/** Durasi proses, mis. "8,4 dtk" atau "2 mnt 05 dtk". */
+fun formatElapsed(ms: Long): String {
+    val safe = ms.coerceAtLeast(0)
+    if (safe < 60_000) {
+        return String.format(Locale.US, "%.1f", safe / 1000.0).replace('.', ',') + " dtk"
+    }
+    val totalSeconds = safe / 1000
+    return String.format(Locale.US, "%d mnt %02d dtk", totalSeconds / 60, totalSeconds % 60)
+}
+
+fun formatSize(bytes: Long): String {
+    val mb = bytes.coerceAtLeast(0) / (1024.0 * 1024.0)
+    return String.format(Locale.US, "%.1f", mb).replace('.', ',') + " MB"
+}
