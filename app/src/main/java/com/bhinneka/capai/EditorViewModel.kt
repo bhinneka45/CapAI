@@ -15,6 +15,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
@@ -32,7 +33,12 @@ sealed interface ExportState {
     data object Idle : ExportState
     data class Running(val percent: Int, val elapsedMs: Long) : ExportState
     data object Saving : ExportState
-    data class Done(val elapsedMs: Long, val sizeBytes: Long, val encoder: String?) : ExportState
+    data class Done(
+        val elapsedMs: Long,
+        val sizeBytes: Long,
+        val encoder: String?,
+        val convertedToSdr: Boolean,
+    ) : ExportState
     data class Failed(val message: String) : ExportState
 }
 
@@ -61,22 +67,87 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val uri = videoUri ?: return
         if (isBusy) return
 
-        val app = getApplication<Application>()
-        val output = File(app.cacheDir, "CapAI_${System.currentTimeMillis()}.mp4")
+        val output = File(getApplication<Application>().cacheDir, "CapAI_${System.currentTimeMillis()}.mp4")
         outputFile = output
+        val job = ExportJob(uri, quality, output, SystemClock.elapsedRealtime())
+        exportState = ExportState.Running(0, 0)
 
-        val videoEffects = quality.shortSide
+        progressJob = viewModelScope.launch {
+            job.inputIsHdr = withContext(Dispatchers.IO) { isHdrVideo(getApplication(), uri) }
+            startAttempt(job, 0)
+            val holder = ProgressHolder()
+            var percent = 0
+            while (isActive) {
+                val current = transformer
+                percent = if (current?.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
+                    holder.progress
+                } else {
+                    percent
+                }
+                if (exportState is ExportState.Running) {
+                    exportState = ExportState.Running(percent, SystemClock.elapsedRealtime() - job.startedAt)
+                }
+                delay(200)
+            }
+        }
+    }
+
+    private class ExportJob(
+        val uri: Uri,
+        val quality: ExportQuality,
+        val output: File,
+        val startedAt: Long,
+    ) {
+        var inputIsHdr = false
+        val errors = mutableListOf<String>()
+    }
+
+    /**
+     * Cara ekspor yang dicoba berurutan. Encoder H.264 tidak menerima HDR, jadi setiap
+     * encode ulang meminta HDR diubah ke SDR (tidak berpengaruh pada video SDR).
+     * Cara kedua dipakai kalau cara pertama gagal di HP tertentu.
+     */
+    private fun attemptsFor(quality: ExportQuality): List<Attempt> {
+        val openGl = Attempt(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL, encodeH264 = true)
+        val mediaCodec = Attempt(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC, encodeH264 = true)
+        return if (quality.shortSide == null) {
+            // "Asli": salin dulu apa adanya supaya HDR tetap utuh.
+            listOf(Attempt(Composition.HDR_MODE_KEEP_HDR, encodeH264 = false), openGl, mediaCodec)
+        } else {
+            listOf(openGl, mediaCodec)
+        }
+    }
+
+    private data class Attempt(val hdrMode: Int, val encodeH264: Boolean)
+
+    private fun startAttempt(job: ExportJob, index: Int) {
+        val attempts = attemptsFor(job.quality)
+        val attempt = attempts[index]
+        job.output.delete()
+
+        val videoEffects = job.quality.shortSide
             ?.let { listOf(Presentation.createForShortSide(it)) }
             ?: emptyList()
-        val item = EditedMediaItem.Builder(MediaItem.fromUri(uri))
+        val item = EditedMediaItem.Builder(MediaItem.fromUri(job.uri))
             .setEffects(Effects(emptyList(), videoEffects))
             .build()
+        val composition = Composition.Builder(EditedMediaItemSequence.withAudioAndVideoFrom(listOf(item)))
+            .setHdrMode(attempt.hdrMode)
+            .build()
 
-        val startedAt = SystemClock.elapsedRealtime()
-        val builder = Transformer.Builder(app)
+        fun onAttemptFailed(reason: String) {
+            job.errors += reason
+            if (index + 1 < attempts.size) {
+                startAttempt(job, index + 1)
+            } else {
+                fail("Ekspor gagal.\n" + job.errors.distinct().joinToString("\n"))
+            }
+        }
+
+        val builder = Transformer.Builder(getApplication<Application>())
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                    finish(output, exportResult, SystemClock.elapsedRealtime() - startedAt)
+                    finish(job, exportResult)
                 }
 
                 override fun onError(
@@ -84,30 +155,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     exportResult: ExportResult,
                     exportException: ExportException,
                 ) {
-                    fail("Ekspor gagal: ${exportException.errorCodeName}")
+                    val cause = exportException.cause?.message?.take(120).orEmpty()
+                    onAttemptFailed("${exportException.errorCodeName} $cause".trim())
                 }
             })
-        if (quality.shortSide != null) builder.setVideoMimeType(MimeTypes.VIDEO_H264)
+        if (attempt.encodeH264) builder.setVideoMimeType(MimeTypes.VIDEO_H264)
 
-        exportState = ExportState.Running(0, 0)
         try {
-            transformer = builder.build().also { it.start(item, output.absolutePath) }
+            transformer = builder.build().also { it.start(composition, job.output.absolutePath) }
         } catch (e: RuntimeException) {
-            fail("Ekspor tidak bisa dimulai: ${e.message}")
-            return
-        }
-
-        progressJob = viewModelScope.launch {
-            val holder = ProgressHolder()
-            var percent = 0
-            while (isActive) {
-                val current = transformer ?: break
-                if (current.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
-                    percent = holder.progress
-                }
-                exportState = ExportState.Running(percent, SystemClock.elapsedRealtime() - startedAt)
-                delay(200)
-            }
+            onAttemptFailed("Tidak bisa dimulai: ${e.message}")
         }
     }
 
@@ -120,7 +177,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         exportState = ExportState.Idle
     }
 
-    private fun finish(output: File, result: ExportResult, elapsedMs: Long) {
+    private fun finish(job: ExportJob, result: ExportResult) {
+        val output = job.output
+        val elapsedMs = SystemClock.elapsedRealtime() - job.startedAt
+        val convertedToSdr = job.inputIsHdr && result.videoEncoderName != null
         progressJob?.cancel()
         transformer = null
         exportState = ExportState.Saving
@@ -128,7 +188,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             exportState = try {
                 withContext(Dispatchers.IO) { saveToGallery(getApplication(), output) }
-                ExportState.Done(elapsedMs, size, result.videoEncoderName)
+                ExportState.Done(elapsedMs, size, result.videoEncoderName, convertedToSdr)
             } catch (e: Exception) {
                 ExportState.Failed("Gagal menyimpan ke Galeri: ${e.message}")
             } finally {

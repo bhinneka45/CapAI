@@ -69,7 +69,7 @@ fun EditorScreen(model: EditorViewModel = viewModel()) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("CapAI", style = MaterialTheme.typography.titleLarge)
+                Text("CapAI 0.1.1", style = MaterialTheme.typography.titleLarge)
                 OutlinedButton(onClick = pickVideo, enabled = !model.isBusy) { Text("Impor video") }
             }
 
@@ -128,7 +128,8 @@ private fun ExportStatus(state: ExportState) {
         is ExportState.Done -> Text(
             "Tersimpan di Movies/CapAI\n" +
                 "Waktu: ${formatElapsed(state.elapsedMs)} · ${formatSize(state.sizeBytes)}\n" +
-                "Encoder: ${state.encoder ?: "tidak dipakai (disalin tanpa encode ulang)"}",
+                "Encoder: ${state.encoder ?: "tidak dipakai (disalin tanpa encode ulang)"}" +
+                if (state.convertedToSdr) "\nVideo HDR diubah ke SDR." else "",
         )
         is ExportState.Failed -> Text(state.message, color = MaterialTheme.colorScheme.error)
     }
