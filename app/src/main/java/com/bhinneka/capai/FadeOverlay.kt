@@ -12,12 +12,10 @@ import androidx.media3.effect.StaticOverlaySettings
 class FadeOverlay(
     private val timeline: Timeline,
     private val index: Int,
-    width: Int,
-    height: Int,
+    private val width: Int,
+    private val height: Int,
 ) : BitmapOverlay() {
-    // Resolusi kecil dengan rasio sama sudah cukup untuk satu warna rata.
-    private val smallWidth = (width / 16).coerceAtLeast(2)
-    private val smallHeight = (height / 16).coerceAtLeast(2)
+    // Media3 menampilkan overlay seukuran pikselnya, jadi harus sebesar video agar menutup seluruh layar.
     private val blank = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
     private val solids = HashMap<Int, Bitmap>()
     private var firstUs: Long? = null
@@ -32,7 +30,7 @@ class FadeOverlay(
         update(presentationTimeUs)
         val current = fade ?: return blank
         return solids.getOrPut(current.color) {
-            Bitmap.createBitmap(smallWidth, smallHeight, Bitmap.Config.ARGB_8888).also { it.eraseColor(current.color) }
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { it.eraseColor(current.color) }
         }
     }
 
