@@ -131,6 +131,8 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
         return buildList {
             if (task.settings.allowsCopy(task.timeline)) add(Attempt(Composition.HDR_MODE_KEEP_HDR, null))
             add(Attempt(mode, MimeTypes.VIDEO_H264))
+            // Galat "Invalid Nal units" muncul acak pada proyek yang sama, jadi H.264 diulang sekali sebelum pindah codec.
+            add(Attempt(mode, MimeTypes.VIDEO_H264))
             if (hdr) {
                 add(Attempt(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC, MimeTypes.VIDEO_H264))
             }
@@ -220,7 +222,7 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
             if (index + 1 < attempts.size) {
                 startAttempt(task, index + 1)
             } else {
-                fail("Ekspor gagal.\n" + task.errors.distinct().joinToString("\n"))
+                fail("Ekspor gagal setelah ${attempts.size} percobaan.\n" + task.errors.distinct().joinToString("\n"))
             }
         }
 
