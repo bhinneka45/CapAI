@@ -4,7 +4,7 @@ import android.graphics.Bitmap
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
-import androidx.media3.effect.OverlaySettings
+import androidx.media3.common.OverlaySettings
 
 /** Penutup layar satu warna untuk transisi pada klip [index]; kepekatannya diatur lewat alpha. */
 @OptIn(UnstableApi::class)
