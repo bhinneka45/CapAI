@@ -21,7 +21,8 @@ object ProjectCodec {
                     .put("hdr", clip.isHdr)
                     .put("fps", clip.fps)
                     .put("startMs", clip.startMs)
-                    .put("endMs", clip.endMs),
+                    .put("endMs", clip.endMs)
+                    .put("filter", clip.filter.name),
             )
         }
         val texts = JSONArray()
@@ -69,6 +70,8 @@ object ProjectCodec {
                 fps = item.optInt("fps", 30),
                 startMs = item.getLong("startMs"),
                 endMs = item.getLong("endMs"),
+                // Nama filter yang tidak dikenal (dari versi lain) dianggap tanpa filter.
+                filter = FilterType.entries.firstOrNull { it.name == item.optString("filter") } ?: FilterType.NONE,
             )
         }
         val valid = clips.all {

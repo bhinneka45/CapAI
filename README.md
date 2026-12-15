@@ -10,8 +10,10 @@ Selanjutnya pakai menu **Pengaturan > Cek pembaruan** di aplikasi.
 - [x] 1. Fondasi: impor video, pratinjau, ekspor, build otomatis
 - [x] 2. Editor inti: timeline, potong, pisah, gabung, urungkan
 - [x] 3. Simpan proyek, catatan crash, pengaturan ekspor
-- [ ] 4a. Penataan UI, teks, musik
-- [ ] 4b. Filter, transisi, kecepatan, stiker
+- [x] 4a. Penataan UI, teks, musik
+- [ ] 4b-1. Filter
+- [ ] 4b-2. Kecepatan
+- [ ] 4b-3. Transisi dan stiker
 - [ ] 5. Keyframe, chroma key, masking, layer
 - [ ] 6. Subtitle otomatis dan hapus latar
 

@@ -26,6 +26,7 @@ Jawab dan tulis teks antarmuka dalam bahasa Indonesia.
 - `Exporter.kt`: ekspor dengan Media3 Transformer. `GalleryStore.kt`: simpan ke Galeri.
 - `ProjectCodec.kt` (murni, bertes) dan `ProjectStore.kt`: proyek tersimpan otomatis.
   Kalau bentuk `Clip` berubah, proyek versi lama harus tetap bisa dibuka.
+- `FilterEffects.kt`: efek tiap filter, dipakai pratinjau dan ekspor.
 - `ExportSettings.kt`: pilihan resolusi, fps, dan bitrate.
 - `CrashLog.kt`: catatan galat di HP.
 - `Updater.kt` dan `SettingsDialog.kt`: pembaruan dari halaman Releases.

@@ -50,6 +50,23 @@ class ProjectTest {
     }
 
     @Test
+    fun filterTersimpanDanTidakDikenalDiabaikan() {
+        val dengan = Timeline(listOf(clip.copy(filter = FilterType.WARM)))
+        assertEquals(dengan, ProjectCodec.decode(ProjectCodec.encode(dengan)))
+        val asing = ProjectCodec.encode(dengan).replace("WARM", "TIDAK_ADA")
+        assertEquals(FilterType.NONE, ProjectCodec.decode(asing)!!.clips[0].filter)
+        assertFalse(ExportSettings(quality = ExportQuality.ORIGINAL).allowsCopy(dengan))
+    }
+
+    @Test
+    fun filterBisaPerKlipAtauSemua() {
+        assertEquals(FilterType.MONO, timeline.setFilter(1, FilterType.MONO).clips[1].filter)
+        assertEquals(FilterType.NONE, timeline.setFilter(1, FilterType.MONO).clips[0].filter)
+        assertTrue(timeline.setFilterForAll(FilterType.COOL).clips.all { it.filter == FilterType.COOL })
+        assertEquals(FilterType.COOL, timeline.setFilterForAll(FilterType.COOL).split(500, 99).clips[1].filter)
+    }
+
+    @Test
     fun proyekVersiLamaTetapBisaDibuka() {
         val lama = "{\"version\":1,\"clips\":[{\"id\":1,\"uri\":\"u\",\"sourceDurationMs\":900," +
             "\"width\":10,\"height\":20,\"startMs\":0,\"endMs\":900}]}"

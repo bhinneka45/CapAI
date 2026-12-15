@@ -1,5 +1,15 @@
 package com.bhinneka.capai
 
+enum class FilterType(val label: String) {
+    NONE("Asli"),
+    BRIGHT("Cerah"),
+    CONTRAST("Kontras"),
+    WARM("Hangat"),
+    COOL("Dingin"),
+    FADED("Pudar"),
+    MONO("Hitam putih"),
+}
+
 /** Potongan video pada timeline. [startMs] dan [endMs] mengacu ke waktu di video sumber. */
 data class Clip(
     val id: Long,
@@ -11,6 +21,7 @@ data class Clip(
     val fps: Int = 30,
     val startMs: Long = 0,
     val endMs: Long = sourceDurationMs,
+    val filter: FilterType = FilterType.NONE,
 ) {
     val durationMs: Long get() = endMs - startMs
     val isTrimmed: Boolean get() = startMs > 0 || endMs < sourceDurationMs
@@ -96,6 +107,13 @@ data class Timeline(
     /** Urutan baru klip [from] kalau dilepas di waktu [positionMs]. */
     fun dropIndex(from: Int, positionMs: Long): Int =
         clips.indices.count { it != from && startOf(it) + clips[it].durationMs / 2 < positionMs }
+
+    fun setFilter(index: Int, filter: FilterType): Timeline {
+        val clip = clips.getOrNull(index) ?: return this
+        return copy(clips = clips.toMutableList().apply { set(index, clip.copy(filter = filter)) })
+    }
+
+    fun setFilterForAll(filter: FilterType): Timeline = copy(clips = clips.map { it.copy(filter = filter) })
 
     fun updateText(id: Long, edit: (TextItem) -> TextItem): Timeline =
         copy(texts = texts.map { if (it.id == id) edit(it) else it })

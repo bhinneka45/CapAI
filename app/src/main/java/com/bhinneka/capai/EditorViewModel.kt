@@ -68,6 +68,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var restoring: Job? = null
     private var scrubbing = false
     private var musicActive = false
+    private var previewFilter = FilterType.NONE
     private var lastMusicSeek = 0L
 
     init {
@@ -80,6 +81,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 if (!playing) syncPosition()
                 syncMusic()
             }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = applyPreviewFilter()
 
             override fun onPlayerError(error: PlaybackException) {
                 message = "Video tidak bisa diputar: ${error.errorCodeName}"
@@ -253,6 +256,22 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** Filter untuk klip yang dipilih, atau semua klip kalau [all]. */
+    fun setFilter(filter: FilterType, all: Boolean) {
+        val current = selection as? Selection.ClipItem ?: return
+        val index = timeline.clips.indexOfFirst { it.id == current.id }
+        apply(if (all) timeline.setFilterForAll(filter) else timeline.setFilter(index, filter), positionMs)
+    }
+
+    /** Pemutar punya satu daftar efek untuk semua item, jadi diganti mengikuti klip yang tampil. */
+    private fun applyPreviewFilter() {
+        val clip = timeline.clips.getOrNull(player.currentMediaItemIndex)
+        val filter = clip?.filter ?: FilterType.NONE
+        if (filter == previewFilter) return
+        previewFilter = filter
+        player.setVideoEffects(filter.effects())
+    }
+
     fun setVideoVolume(volume: Float) = apply(timeline.copy(videoVolume = volume), positionMs)
 
     fun setMusicVolume(volume: Float) {
@@ -327,6 +346,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private fun refresh() {
         exporter.reset()
         player.volume = timeline.videoVolume
+        applyPreviewFilter()
         syncMusic()
     }
 
@@ -376,6 +396,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         exporter.reset()
         player.pause()
         player.volume = timeline.videoVolume
+        applyPreviewFilter()
         player.setMediaItems(
             timeline.clips.map { clip ->
                 MediaItem.Builder()

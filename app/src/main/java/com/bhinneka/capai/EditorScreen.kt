@@ -119,6 +119,7 @@ private fun Editor(model: EditorViewModel, openSettings: () -> Unit, openExport:
     // null: dialog tertutup; 0: teks baru; selain itu id teks yang diubah.
     var textDialog by rememberSaveable { mutableStateOf<Long?>(null) }
     var volumeOfMusic by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var showFilter by rememberSaveable { mutableStateOf(false) }
     val timeline = model.timeline
     val hasClips = timeline.clips.isNotEmpty()
 
@@ -202,6 +203,7 @@ private fun Editor(model: EditorViewModel, openSettings: () -> Unit, openExport:
                     Tool(R.drawable.ic_split, "Pisah", onClick = model::split)
                     Tool(R.drawable.ic_trim_start, "Potong awal", onClick = model::trimStart)
                     Tool(R.drawable.ic_trim_end, "Potong akhir", onClick = model::trimEnd)
+                    Tool(R.drawable.ic_filter, "Filter") { showFilter = true }
                     Tool(R.drawable.ic_volume, "Suara video") { volumeOfMusic = false }
                     Tool(R.drawable.ic_delete, "Hapus", onClick = model::deleteSelected)
                 }
@@ -229,6 +231,16 @@ private fun Editor(model: EditorViewModel, openSettings: () -> Unit, openExport:
                 model.updateText(id) { it.copy(content = content.trim(), color = color, size = size) }
             }
             textDialog = null
+        }
+    }
+    if (showFilter) {
+        val current = (model.selection as? Selection.ClipItem)?.id
+        FilterDialog(
+            current = timeline.clips.firstOrNull { it.id == current }?.filter ?: FilterType.NONE,
+            close = { showFilter = false },
+        ) { filter, all ->
+            model.setFilter(filter, all)
+            showFilter = false
         }
     }
     volumeOfMusic?.let { music ->

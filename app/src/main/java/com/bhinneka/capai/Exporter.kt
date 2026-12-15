@@ -159,6 +159,7 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
                 if (!encode) return@buildList
                 val limit = task.settings.fps.limit
                 if (limit != null && clip.fps > limit) add(FrameLimitEffect(limit))
+                addAll(clip.filter.effects())
                 add(Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT))
                 val start = timeline.startOf(index)
                 val texts = timeline.texts.filter { it.startMs < start + clip.durationMs && it.endMs > start }
