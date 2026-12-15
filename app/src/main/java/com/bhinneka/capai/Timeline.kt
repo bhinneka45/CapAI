@@ -16,11 +16,34 @@ data class Clip(
     val isTrimmed: Boolean get() = startMs > 0 || endMs < sourceDurationMs
 }
 
+/** Teks di atas video. [x] dan [y] posisi tengahnya (0..1), [size] relatif terhadap sisi pendek. */
+data class TextItem(
+    val id: Long,
+    val content: String,
+    val startMs: Long,
+    val endMs: Long,
+    val x: Float = 0.5f,
+    val y: Float = 0.8f,
+    val size: Float = 0.07f,
+    val color: Int = -1,
+) {
+    val durationMs: Long get() = endMs - startMs
+    fun isVisibleAt(positionMs: Long): Boolean = positionMs >= startMs && positionMs < endMs
+}
+
+/** Musik latar, diputar sekali mulai dari awal timeline. */
+data class MusicTrack(val uri: String, val name: String, val durationMs: Long, val volume: Float = 0.8f)
+
 /** Posisi di dalam timeline: klip ke berapa dan sudah berjalan berapa lama di klip itu. */
 data class Cursor(val index: Int, val offsetMs: Long)
 
 /** Daftar klip berurutan. Tidak pernah diubah langsung: setiap operasi membuat salinan baru. */
-data class Timeline(val clips: List<Clip> = emptyList()) {
+data class Timeline(
+    val clips: List<Clip> = emptyList(),
+    val texts: List<TextItem> = emptyList(),
+    val music: MusicTrack? = null,
+    val videoVolume: Float = 1f,
+) {
 
     val durationMs: Long get() = clips.sumOf { it.durationMs }
 
@@ -37,7 +60,7 @@ data class Timeline(val clips: List<Clip> = emptyList()) {
         return Cursor(clips.lastIndex, clips.last().durationMs)
     }
 
-    fun add(newClips: List<Clip>): Timeline = Timeline(clips + newClips)
+    fun add(newClips: List<Clip>): Timeline = copy(clips = clips + newClips)
 
     /** Memecah klip di posisi ini menjadi dua. */
     fun split(positionMs: Long, newId: Long): Timeline = editAt(positionMs) { clip, cut ->
@@ -55,12 +78,29 @@ data class Timeline(val clips: List<Clip> = emptyList()) {
     }
 
     fun delete(index: Int): Timeline =
-        if (index in clips.indices) Timeline(clips.filterIndexed { i, _ -> i != index }) else this
+        if (index in clips.indices) copy(clips = clips.filterIndexed { i, _ -> i != index }) else this
 
     fun move(from: Int, to: Int): Timeline {
         if (from !in clips.indices || to !in clips.indices || from == to) return this
-        return Timeline(clips.toMutableList().apply { add(to, removeAt(from)) })
+        return copy(clips = clips.toMutableList().apply { add(to, removeAt(from)) })
     }
+
+    /** Mengubah batas potong sebuah klip (waktu sumber), dijaga tetap masuk akal. */
+    fun trimClip(index: Int, startMs: Long, endMs: Long): Timeline {
+        val clip = clips.getOrNull(index) ?: return this
+        val start = startMs.coerceIn(0, (clip.endMs - MIN_CLIP_MS).coerceAtLeast(0))
+        val end = endMs.coerceIn(minOf(start + MIN_CLIP_MS, clip.sourceDurationMs), clip.sourceDurationMs)
+        return copy(clips = clips.toMutableList().apply { set(index, clip.copy(startMs = start, endMs = end)) })
+    }
+
+    /** Urutan baru klip [from] kalau dilepas di waktu [positionMs]. */
+    fun dropIndex(from: Int, positionMs: Long): Int =
+        clips.indices.count { it != from && startOf(it) + clips[it].durationMs / 2 < positionMs }
+
+    fun updateText(id: Long, edit: (TextItem) -> TextItem): Timeline =
+        copy(texts = texts.map { if (it.id == id) edit(it) else it })
+
+    fun removeText(id: Long): Timeline = copy(texts = texts.filterNot { it.id == id })
 
     private fun editAt(positionMs: Long, edit: (Clip, Long) -> List<Clip>): Timeline {
         val cursor = locate(positionMs) ?: return this
@@ -70,7 +110,7 @@ data class Timeline(val clips: List<Clip> = emptyList()) {
         val result = clips.toMutableList()
         result.removeAt(cursor.index)
         result.addAll(cursor.index, edit(clip, clip.startMs + cursor.offsetMs))
-        return Timeline(result)
+        return copy(clips = result)
     }
 
     companion object {

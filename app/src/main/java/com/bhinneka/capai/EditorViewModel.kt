@@ -27,6 +27,19 @@ import kotlinx.coroutines.withContext
 @OptIn(UnstableApi::class)
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
 
+    /** Bagian timeline yang sedang dipilih; menentukan isi toolbar bawah. */
+    sealed interface Selection {
+        data object None : Selection
+        data class ClipItem(val id: Long) : Selection
+        data class Text(val id: Long) : Selection
+        data object Music : Selection
+    }
+
+    var inEditor by mutableStateOf(false)
+        private set
+    var selection by mutableStateOf<Selection>(Selection.None)
+        private set
+
     var history by mutableStateOf(History())
         private set
     var positionMs by mutableLongStateOf(0L)
@@ -41,6 +54,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     val thumbnails = Thumbnails(application, viewModelScope)
     val updater = Updater(application, viewModelScope)
     val player: ExoPlayer = ExoPlayer.Builder(application).build()
+    private val musicPlayer: ExoPlayer = ExoPlayer.Builder(application).build()
 
     var exportSettings by mutableStateOf(ExportSettings())
         private set
@@ -59,6 +73,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
                 if (!playing) syncPosition()
+                syncMusic()
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -67,7 +82,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         })
         viewModelScope.launch {
             while (isActive) {
-                if (player.isPlaying && !scrubbing) syncPosition()
+                if (player.isPlaying && !scrubbing) {
+                    syncPosition()
+                    syncMusic()
+                }
                 delay(33)
             }
         }
@@ -77,9 +95,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val loaded = withContext(Dispatchers.IO) { store.load() }
         message = loaded.problem
         if (loaded.timeline.clips.isEmpty()) return@launch
-        nextId = loaded.timeline.clips.maxOf { it.id } + 1
+        val ids = loaded.timeline.clips.map { it.id } + loaded.timeline.texts.map { it.id }
+        nextId = ids.max() + 1
         // Tidak disimpan ulang: klip yang hilang sementara tetap ada di berkas sampai ada editan baru.
         history = History(loaded.timeline)
+        updateMusic()
         reload(0)
     }
 
@@ -92,9 +112,30 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** Mengosongkan timeline. Masih bisa dibatalkan dengan Urungkan. */
-    fun newProject() {
-        if (timeline.clips.isNotEmpty()) apply(Timeline(), 0)
+    fun openEditor() {
+        inEditor = true
+    }
+
+    fun closeEditor() {
+        pause()
+        selection = Selection.None
+        inEditor = false
+    }
+
+    /** Menghapus proyek lama (tidak bisa diurungkan) dan memulai dari video pilihan. */
+    fun newProject(uris: List<Uri>) {
+        if (uris.isEmpty() || exporter.isBusy) return
+        viewModelScope.launch {
+            restoring?.join()
+            pause()
+            history = History()
+            selection = Selection.None
+            positionMs = 0
+            updateMusic()
+            reload(0)
+            save()
+            import(uris)
+        }
     }
 
     fun changeExportSettings(settings: ExportSettings) {
@@ -119,15 +160,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun import(uris: List<Uri>) {
         if (uris.isEmpty() || exporter.isBusy) return
         pause()
+        inEditor = true
         viewModelScope.launch {
             restoring?.join()
-            // Supaya video masih bisa dibuka setelah aplikasi ditutup.
-            uris.forEach { uri ->
-                runCatching {
-                    getApplication<Application>().contentResolver
-                        .takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-            }
+            uris.forEach(::keepAccess)
             val ids = uris.map { nextId++ }
             val loaded = withContext(Dispatchers.IO) {
                 uris.zip(ids).mapNotNull { (uri, id) -> loadClip(getApplication(), uri, id) }
@@ -141,27 +177,82 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun split() = apply(timeline.split(positionMs, nextId++), positionMs)
+    /** Supaya berkas masih bisa dibuka setelah aplikasi ditutup. */
+    private fun keepAccess(uri: Uri) {
+        runCatching {
+            getApplication<Application>().contentResolver
+                .takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    fun select(next: Selection) {
+        selection = next
+    }
+
+    fun split() = edit(timeline.split(positionMs, nextId++), positionMs)
 
     fun trimStart() {
         // Sesudah dipotong, posisi pindah ke awal klip yang sama.
         val cursor = timeline.locate(positionMs) ?: return
-        apply(timeline.trimStart(positionMs), timeline.startOf(cursor.index))
+        edit(timeline.trimStart(positionMs), timeline.startOf(cursor.index))
     }
 
-    fun trimEnd() = apply(timeline.trimEnd(positionMs), positionMs)
+    fun trimEnd() = edit(timeline.trimEnd(positionMs), positionMs)
 
-    fun deleteCurrent() {
-        val cursor = timeline.locate(positionMs) ?: return
-        apply(timeline.delete(cursor.index), timeline.startOf(cursor.index))
+    /** Hasil tarik ujung klip di timeline. */
+    fun trimClip(index: Int, startMs: Long, endMs: Long) {
+        val next = timeline.trimClip(index, startMs, endMs)
+        val startChanged = next.clips.getOrNull(index)?.startMs != timeline.clips.getOrNull(index)?.startMs
+        apply(next, if (startChanged) next.startOf(index) else positionMs)
     }
 
-    /** Memindahkan klip di posisi sekarang satu langkah ke kiri (-1) atau kanan (+1). */
-    fun moveCurrent(step: Int) {
-        val cursor = timeline.locate(positionMs) ?: return
-        val target = cursor.index + step
-        val next = timeline.move(cursor.index, target)
-        if (next !== timeline) apply(next, next.startOf(target) + cursor.offsetMs)
+    fun moveClip(from: Int, to: Int) {
+        val next = timeline.move(from, to)
+        if (next !== timeline) apply(next, next.startOf(to))
+    }
+
+    fun deleteSelected() {
+        val next = when (val current = selection) {
+            is Selection.ClipItem -> timeline.delete(timeline.clips.indexOfFirst { it.id == current.id })
+            is Selection.Text -> timeline.removeText(current.id)
+            Selection.Music -> timeline.copy(music = null)
+            Selection.None -> return
+        }
+        selection = Selection.None
+        apply(next, positionMs)
+    }
+
+    fun addText(content: String, color: Int, size: Float) {
+        if (content.isBlank() || timeline.clips.isEmpty()) return
+        val total = timeline.durationMs
+        val start = positionMs.coerceAtMost((total - TEXT_DURATION_MS).coerceAtLeast(0))
+        val text = TextItem(nextId++, content.trim(), start, minOf(start + TEXT_DURATION_MS, total), color = color, size = size)
+        apply(timeline.copy(texts = timeline.texts + text), start)
+        selection = Selection.Text(text.id)
+    }
+
+    fun updateText(id: Long, edit: (TextItem) -> TextItem) = apply(timeline.updateText(id, edit), positionMs)
+
+    fun setMusic(uri: Uri) {
+        if (exporter.isBusy) return
+        pause()
+        keepAccess(uri)
+        viewModelScope.launch {
+            val music = withContext(Dispatchers.IO) { loadMusic(getApplication(), uri) }
+            if (music == null) {
+                message = "Berkas musik itu tidak bisa dibaca."
+            } else {
+                apply(timeline.copy(music = music), positionMs)
+                selection = Selection.Music
+            }
+        }
+    }
+
+    fun setVideoVolume(volume: Float) = apply(timeline.copy(videoVolume = volume), positionMs)
+
+    fun setMusicVolume(volume: Float) {
+        val music = timeline.music ?: return
+        apply(timeline.copy(music = music.copy(volume = volume)), positionMs)
     }
 
     fun undo() = restore(history.undo())
@@ -198,30 +289,74 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         player.seekTo(cursor.index, cursor.offsetMs)
     }
 
-    private fun apply(next: Timeline, newPosition: Long) {
-        if (exporter.isBusy) return
+    private fun edit(next: Timeline, newPosition: Long) {
         if (next == timeline) {
             message = "Geser garis putih agak ke tengah klip dulu."
-            return
+        } else {
+            apply(next, newPosition)
         }
+    }
+
+    private fun apply(next: Timeline, newPosition: Long) {
+        if (exporter.isBusy || next == timeline) return
         message = null
+        val clipsChanged = next.clips != timeline.clips
         history = history.push(next)
         save()
-        reload(newPosition)
+        updateMusic()
+        // Pemutar video hanya disusun ulang kalau klipnya berubah.
+        if (clipsChanged) reload(newPosition) else refresh()
     }
 
     private fun restore(next: History) {
         if (exporter.isBusy || next === history) return
         message = null
+        val clipsChanged = next.present.clips != timeline.clips
         history = next
+        selection = Selection.None
         save()
-        reload(positionMs)
+        updateMusic()
+        if (clipsChanged) reload(positionMs) else refresh()
+    }
+
+    private fun refresh() {
+        exporter.reset()
+        player.volume = timeline.videoVolume
+        syncMusic()
+    }
+
+    private fun updateMusic() {
+        val music = timeline.music
+        val loaded = musicPlayer.currentMediaItem?.localConfiguration?.uri?.toString()
+        if (music == null) {
+            musicPlayer.clearMediaItems()
+        } else {
+            if (music.uri != loaded) {
+                musicPlayer.setMediaItem(MediaItem.fromUri(music.uri))
+                musicPlayer.prepare()
+            }
+            musicPlayer.volume = music.volume
+        }
+    }
+
+    /** Musik mengikuti pemutar video; dikoreksi kalau selisihnya mulai terasa. */
+    private fun syncMusic() {
+        val music = timeline.music
+        if (music == null || !player.isPlaying || positionMs >= music.durationMs) {
+            musicPlayer.pause()
+            return
+        }
+        if (!musicPlayer.playWhenReady || kotlin.math.abs(musicPlayer.currentPosition - positionMs) > 250) {
+            musicPlayer.seekTo(positionMs)
+        }
+        musicPlayer.play()
     }
 
     /** Menyusun ulang daftar putar setelah timeline berubah. */
     private fun reload(newPosition: Long) {
         exporter.reset()
         player.pause()
+        player.volume = timeline.videoVolume
         player.setMediaItems(
             timeline.clips.map { clip ->
                 MediaItem.Builder()
@@ -255,9 +390,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     override fun onCleared() {
         exporter.release()
         player.release()
+        musicPlayer.release()
     }
 
     private companion object {
         const val END_TOLERANCE_MS = 50L
+        const val TEXT_DURATION_MS = 3_000L
     }
 }

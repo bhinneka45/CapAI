@@ -24,7 +24,33 @@ object ProjectCodec {
                     .put("endMs", clip.endMs),
             )
         }
-        return JSONObject().put("version", VERSION).put("clips", clips).toString()
+        val texts = JSONArray()
+        timeline.texts.forEach { text ->
+            texts.put(
+                JSONObject()
+                    .put("id", text.id)
+                    .put("content", text.content)
+                    .put("startMs", text.startMs)
+                    .put("endMs", text.endMs)
+                    .put("x", text.x.toDouble())
+                    .put("y", text.y.toDouble())
+                    .put("size", text.size.toDouble())
+                    .put("color", text.color),
+            )
+        }
+        val json = JSONObject()
+            .put("version", VERSION)
+            .put("clips", clips)
+            .put("texts", texts)
+            .put("videoVolume", timeline.videoVolume.toDouble())
+        timeline.music?.let {
+            json.put(
+                "music",
+                JSONObject().put("uri", it.uri).put("name", it.name)
+                    .put("durationMs", it.durationMs).put("volume", it.volume.toDouble()),
+            )
+        }
+        return json.toString()
     }
 
     /** Null kalau berkasnya rusak atau dibuat oleh versi aplikasi yang lebih baru. */
@@ -49,7 +75,31 @@ object ProjectCodec {
             it.startMs >= 0 && it.endMs > it.startMs && it.endMs <= it.sourceDurationMs &&
                 it.width > 0 && it.height > 0
         }
-        if (json.getInt("version") == VERSION && valid) Timeline(clips) else null
+        // Bagian di bawah ini tidak ada di proyek buatan versi lama.
+        val textArray = json.optJSONArray("texts") ?: JSONArray()
+        val texts = (0 until textArray.length()).map { index ->
+            val item = textArray.getJSONObject(index)
+            TextItem(
+                id = item.getLong("id"),
+                content = item.getString("content"),
+                startMs = item.getLong("startMs"),
+                endMs = item.getLong("endMs"),
+                x = item.getDouble("x").toFloat(),
+                y = item.getDouble("y").toFloat(),
+                size = item.getDouble("size").toFloat(),
+                color = item.getInt("color"),
+            )
+        }
+        val music = json.optJSONObject("music")?.let {
+            MusicTrack(
+                uri = it.getString("uri"),
+                name = it.getString("name"),
+                durationMs = it.getLong("durationMs"),
+                volume = it.getDouble("volume").toFloat(),
+            )
+        }
+        val volume = json.optDouble("videoVolume", 1.0).toFloat()
+        if (json.getInt("version") == VERSION && valid) Timeline(clips, texts, music, volume) else null
     } catch (e: JSONException) {
         null
     }

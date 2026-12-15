@@ -9,7 +9,11 @@ import androidx.compose.runtime.setValue
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.ChannelMixingAudioProcessor
+import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
@@ -59,11 +63,12 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
     private var outputFile: File? = null
 
     private class Task(
-        val clips: List<Clip>,
+        val timeline: Timeline,
         val settings: ExportSettings,
         val output: File,
         val startedAt: Long,
     ) {
+        val clips: List<Clip> get() = timeline.clips
         val errors = mutableListOf<String>()
     }
 
@@ -78,7 +83,7 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
         if (isBusy || timeline.clips.isEmpty()) return
         val output = File(context.cacheDir, "CapAI_${System.currentTimeMillis()}.mp4")
         outputFile = output
-        val task = Task(timeline.clips, settings, output, SystemClock.elapsedRealtime())
+        val task = Task(timeline, settings, output, SystemClock.elapsedRealtime())
         state = ExportState.Running(0, 0)
         startAttempt(task, 0)
 
@@ -123,7 +128,7 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
             Composition.HDR_MODE_KEEP_HDR
         }
         return buildList {
-            if (task.settings.allowsCopy(task.clips)) add(Attempt(Composition.HDR_MODE_KEEP_HDR, null))
+            if (task.settings.allowsCopy(task.timeline)) add(Attempt(Composition.HDR_MODE_KEEP_HDR, null))
             add(Attempt(mode, MimeTypes.VIDEO_H264))
             if (hdr) {
                 add(Attempt(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC, MimeTypes.VIDEO_H264))
@@ -136,7 +141,11 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
         val first = task.clips.first()
         val (width, height) = outputSize(first.width, first.height, task.settings.quality.shortSide)
         // Semua klip disamakan ukurannya; yang rasionya beda diberi bingkai hitam.
-        val items = task.clips.map { clip ->
+        val timeline = task.timeline
+        val encode = attempt.videoMimeType != null
+        // Volume diatur hanya kalau memang perlu, supaya audio asli tidak diolah sia-sia.
+        val mixing = encode && (timeline.music != null || timeline.videoVolume != 1f)
+        val items = task.clips.mapIndexed { index, clip ->
             val media = MediaItem.Builder().setUri(clip.uri)
             if (clip.isTrimmed) {
                 media.setClippingConfiguration(
@@ -147,18 +156,45 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
                 )
             }
             val videoEffects = buildList<Effect> {
-                if (attempt.videoMimeType == null) return@buildList
+                if (!encode) return@buildList
                 val limit = task.settings.fps.limit
                 if (limit != null && clip.fps > limit) add(FrameLimitEffect(limit))
                 add(Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT))
+                val start = timeline.startOf(index)
+                val texts = timeline.texts.filter { it.startMs < start + clip.durationMs && it.endMs > start }
+                if (texts.isNotEmpty()) add(OverlayEffect(listOf(TimelineTextOverlay(start, texts, width, height))))
             }
+            val audioEffects = if (mixing) listOf(volume(timeline.videoVolume)) else emptyList()
             EditedMediaItem.Builder(media.build())
-                .setEffects(Effects(emptyList(), videoEffects))
+                .setEffects(Effects(audioEffects, videoEffects))
                 .build()
         }
-        return Composition.Builder(EditedMediaItemSequence.withAudioAndVideoFrom(items))
+        val sequences = mutableListOf(EditedMediaItemSequence.withAudioAndVideoFrom(items))
+        timeline.music?.takeIf { encode }?.let { music ->
+            val media = MediaItem.Builder()
+                .setUri(music.uri)
+                .setClippingConfiguration(
+                    MediaItem.ClippingConfiguration.Builder()
+                        .setEndPositionMs(minOf(music.durationMs, timeline.durationMs))
+                        .build(),
+                )
+                .build()
+            val item = EditedMediaItem.Builder(media)
+                .setRemoveVideo(true)
+                .setEffects(Effects(listOf(volume(music.volume)), emptyList()))
+                .build()
+            sequences += EditedMediaItemSequence.withAudioFrom(listOf(item))
+        }
+        return Composition.Builder(sequences)
             .setHdrMode(attempt.hdrMode)
             .build()
+    }
+
+    /** Menyetel kekerasan suara sekaligus menyeragamkan ke stereo supaya bisa dicampur. */
+    private fun volume(gain: Float): AudioProcessor = ChannelMixingAudioProcessor().apply {
+        for (channels in 1..2) {
+            putChannelMixingMatrix(ChannelMixingMatrix.createForConstantGain(channels, 2).scaleBy(gain))
+        }
     }
 
     private fun startAttempt(task: Task, index: Int) {

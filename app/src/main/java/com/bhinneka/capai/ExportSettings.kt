@@ -28,7 +28,10 @@ data class ExportSettings(
     val bitrate: ExportBitrate = ExportBitrate.AUTO,
 ) {
     /** Video boleh disalin tanpa encode hanya kalau tidak ada yang perlu diubah. */
-    fun allowsCopy(clips: List<Clip>): Boolean =
+    fun allowsCopy(timeline: Timeline): Boolean = allowsCopy(timeline.clips) &&
+        timeline.texts.isEmpty() && timeline.music == null && timeline.videoVolume == 1f
+
+    private fun allowsCopy(clips: List<Clip>): Boolean =
         quality == ExportQuality.ORIGINAL && fps == ExportFps.ORIGINAL && bitrate == ExportBitrate.AUTO &&
             clips.size == 1 && !clips[0].isTrimmed
 

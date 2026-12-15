@@ -57,6 +57,30 @@ class TimelineTest {
     }
 
     @Test
+    fun tarikUjungKlipDijagaDalamBatas() {
+        assertEquals(2_000, two.trimClip(0, 2_000, 10_000).clips[0].startMs)
+        assertEquals(10_000, two.trimClip(0, 0, 99_000).clips[0].endMs)
+        assertEquals(100, two.trimClip(0, 0, -5).clips[0].durationMs)
+        assertEquals(100, two.trimClip(0, 99_000, 10_000).clips[0].durationMs)
+    }
+
+    @Test
+    fun letakSaatKlipDipindah() {
+        assertEquals(1, two.dropIndex(0, 14_000))
+        assertEquals(0, two.dropIndex(0, 1_000))
+        assertEquals(0, two.dropIndex(1, 1_000))
+    }
+
+    @Test
+    fun teksTidakHilangSaatKlipDiedit() {
+        val withText = two.copy(texts = listOf(TextItem(9, "a", 0, 1_000)))
+        assertEquals(1, withText.split(4_000, 3).texts.size)
+        assertEquals(1, withText.delete(0).texts.size)
+        assertEquals(1, withText.move(0, 1).texts.size)
+        assertTrue(withText.removeText(9).texts.isEmpty())
+    }
+
+    @Test
     fun urungkanDanUlangi() {
         val edited = History().push(two).push(two.delete(0))
         assertTrue(edited.canUndo)

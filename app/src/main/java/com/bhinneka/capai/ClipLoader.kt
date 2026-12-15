@@ -5,6 +5,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.provider.OpenableColumns
 
 /** Membaca durasi, ukuran tampil, dan jenis warna sebuah video. Null kalau tidak bisa dibaca. */
 fun loadClip(context: Context, uri: Uri, id: Long): Clip? {
@@ -61,5 +62,26 @@ private fun readVideoTrack(context: Context, uri: Uri): VideoTrack {
         VideoTrack() // Hanya keterangan tambahan; video tetap bisa dipakai.
     } finally {
         extractor.release()
+    }
+}
+
+/** Membaca nama dan durasi berkas musik. Null kalau tidak bisa diputar. */
+fun loadMusic(context: Context, uri: Uri): MusicTrack? {
+    val retriever = MediaMetadataRetriever()
+    return try {
+        retriever.setDataSource(context, uri)
+        val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+        val name = context.contentResolver
+            .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+        if (duration == null || duration < Timeline.MIN_CLIP_MS) {
+            null
+        } else {
+            MusicTrack(uri.toString(), name ?: "Musik", duration)
+        }
+    } catch (e: Exception) {
+        null
+    } finally {
+        retriever.release()
     }
 }

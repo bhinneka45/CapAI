@@ -1,10 +1,12 @@
 package com.bhinneka.capai
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.annotation.OptIn
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,48 +17,42 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.ui.PlayerView
+import com.bhinneka.capai.EditorViewModel.Selection
 
-@OptIn(UnstableApi::class)
 @Composable
 fun EditorScreen(model: EditorViewModel = viewModel()) {
     var showExport by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) {
-        model.import(it)
-    }
-    val pickVideos = {
-        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-    }
-    val timeline = model.timeline
-    val hasClips = timeline.clips.isNotEmpty()
     val busy = model.exporter.isBusy
 
     // Layar tetap menyala selama ekspor.
@@ -73,86 +69,27 @@ fun EditorScreen(model: EditorViewModel = viewModel()) {
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
+    BackHandler(model.inEditor) {
+        if (model.selection != Selection.None) model.select(Selection.None) else model.closeEditor()
+    }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(Modifier.safeDrawingPadding()) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("CapAI", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = { showSettings = true }) { Text("Pengaturan") }
-                Button(
-                    onClick = {
+        Box(Modifier.safeDrawingPadding()) {
+            if (model.inEditor) {
+                Editor(
+                    model,
+                    openSettings = {
+                        model.pause()
+                        showSettings = true
+                    },
+                    openExport = {
                         model.pause()
                         model.exporter.reset()
                         showExport = true
                     },
-                    enabled = hasClips,
-                ) { Text("Ekspor") }
-            }
-
-            Box(
-                Modifier.weight(1f).fillMaxWidth().background(Color.Black),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (hasClips) {
-                    AndroidView(
-                        factory = {
-                            PlayerView(it).apply {
-                                useController = false
-                                player = model.player
-                            }
-                        },
-                        onRelease = { it.player = null },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Button(onClick = pickVideos) { Text("Pilih video dari HP") }
-                }
-            }
-
-            model.message?.let {
-                Text(
-                    it,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(horizontal = 16.dp),
                 )
-            }
-
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "${formatTimecode(model.positionMs)} / ${formatTimecode(timeline.durationMs)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(start = 8.dp),
-                )
-                TextButton(onClick = model::togglePlay, enabled = hasClips) {
-                    Text(if (model.isPlaying) "Jeda" else "Putar")
-                }
-                Row {
-                    ToolButton("↶ Urung", model.history.canUndo, model::undo)
-                    ToolButton("↷ Ulang", model.history.canRedo, model::redo)
-                }
-            }
-
-            TimelineView(model)
-
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
-                ToolButton("+ Video", true, pickVideos)
-                ToolButton("Proyek baru", hasClips, model::newProject)
-                ToolButton("Pisah", hasClips, model::split)
-                ToolButton("Potong awal", hasClips, model::trimStart)
-                ToolButton("Potong akhir", hasClips, model::trimEnd)
-                ToolButton("Hapus", hasClips, model::deleteCurrent)
-                ToolButton("◀ Geser", timeline.clips.size > 1) { model.moveCurrent(-1) }
-                ToolButton("Geser ▶", timeline.clips.size > 1) { model.moveCurrent(1) }
+            } else {
+                HomeScreen(model) { showSettings = true }
             }
         }
     }
@@ -169,92 +106,185 @@ fun EditorScreen(model: EditorViewModel = viewModel()) {
 }
 
 @Composable
-private fun ToolButton(label: String, enabled: Boolean, onClick: () -> Unit) {
-    TextButton(onClick = onClick, enabled = enabled) { Text(label, maxLines = 1) }
-}
+private fun Editor(model: EditorViewModel, openSettings: () -> Unit, openExport: () -> Unit) {
+    val addVideos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) {
+        model.import(it)
+    }
+    val pickVideos = {
+        addVideos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+    }
+    val pickAudio = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.setMusic(uri)
+    }
+    // null: dialog tertutup; 0: teks baru; selain itu id teks yang diubah.
+    var textDialog by rememberSaveable { mutableStateOf<Long?>(null) }
+    var volumeOfMusic by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    val timeline = model.timeline
+    val hasClips = timeline.clips.isNotEmpty()
 
-@Composable
-private fun ExportDialog(model: EditorViewModel, close: () -> Unit) {
-    val exporter = model.exporter
-    val settings = model.exportSettings
-    val editable = !exporter.isBusy
-    AlertDialog(
-        // Selama ekspor berjalan dialog tidak bisa ditutup tanpa sengaja.
-        onDismissRequest = { if (!exporter.isBusy) close() },
-        title = { Text("Ekspor video") },
-        text = {
-            Column(
-                Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Choices("Resolusi", ExportQuality.entries, settings.quality, { it.label }, editable) {
-                    model.changeExportSettings(settings.copy(quality = it))
-                }
-                Choices("Batas fps", ExportFps.entries, settings.fps, { it.label }, editable) {
-                    model.changeExportSettings(settings.copy(fps = it))
-                }
-                Choices("Kualitas", ExportBitrate.entries, settings.bitrate, { it.label }, editable) {
-                    model.changeExportSettings(settings.copy(bitrate = it))
-                }
-                settings.estimatedBytes(model.timeline)?.let {
-                    Text("Perkiraan ukuran: ${formatSize(it)}", style = MaterialTheme.typography.bodySmall)
-                }
-                ExportStatus(exporter.state)
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SmallIcon(R.drawable.ic_back, "Kembali ke beranda", onClick = model::closeEditor)
+            SmallIcon(R.drawable.ic_settings, "Pengaturan", onClick = openSettings)
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = openExport, enabled = hasClips) {
+                Text(model.exportSettings.quality.label)
             }
-        },
-        confirmButton = {
-            if (exporter.state is ExportState.Running) {
-                TextButton(onClick = exporter::cancel) { Text("Batalkan") }
-            } else {
-                Button(onClick = { exporter.start(model.timeline, settings) }, enabled = editable) {
-                    Text("Mulai")
-                }
+            Button(onClick = openExport, enabled = hasClips, modifier = Modifier.padding(end = 8.dp)) {
+                Text("Ekspor")
             }
-        },
-        dismissButton = {
-            TextButton(onClick = close, enabled = editable) { Text("Tutup") }
-        },
-    )
-}
+        }
 
-@Composable
-private fun <T> Choices(
-    title: String,
-    options: List<T>,
-    selected: T,
-    label: (T) -> String,
-    enabled: Boolean,
-    select: (T) -> Unit,
-) {
-    Text(title, style = MaterialTheme.typography.labelMedium)
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { option ->
-            FilterChip(
-                selected = option == selected,
-                onClick = { select(option) },
-                enabled = enabled,
-                label = { Text(label(option)) },
+        Box(
+            Modifier.weight(1f).fillMaxWidth().background(Color.Black),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (hasClips) Preview(model) else Button(onClick = pickVideos) { Text("Pilih video dari HP") }
+        }
+
+        model.message?.let {
+            Text(
+                it,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 16.dp),
             )
         }
+
+        Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+            Text(
+                "${formatTimecode(model.positionMs)} / ${formatTimecode(timeline.durationMs)}",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp),
+            )
+            SmallIcon(
+                if (model.isPlaying) R.drawable.ic_pause else R.drawable.ic_play,
+                if (model.isPlaying) "Jeda" else "Putar",
+                enabled = hasClips,
+                modifier = Modifier.align(Alignment.Center),
+                onClick = model::togglePlay,
+            )
+            Row(Modifier.align(Alignment.CenterEnd)) {
+                SmallIcon(R.drawable.ic_undo, "Urungkan", model.history.canUndo, onClick = model::undo)
+                SmallIcon(R.drawable.ic_redo, "Ulangi", model.history.canRedo, onClick = model::redo)
+            }
+        }
+
+        TimelineView(model)
+
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            val back = @Composable {
+                Tool(R.drawable.ic_back, "Selesai") { model.select(Selection.None) }
+            }
+            when (val selection = model.selection) {
+                Selection.None -> {
+                    Tool(R.drawable.ic_edit, "Edit", hasClips) {
+                        timeline.locate(model.positionMs)?.let {
+                            model.select(Selection.ClipItem(timeline.clips[it.index].id))
+                        }
+                    }
+                    Tool(R.drawable.ic_music, "Audio", hasClips) { pickAudio.launch(arrayOf("audio/*")) }
+                    Tool(R.drawable.ic_text, "Teks", hasClips) {
+                        model.pause()
+                        textDialog = 0L
+                    }
+                    Tool(R.drawable.ic_volume, "Suara video", hasClips) { volumeOfMusic = false }
+                    Tool(R.drawable.ic_add, "Video", onClick = pickVideos)
+                }
+                is Selection.ClipItem -> {
+                    back()
+                    Tool(R.drawable.ic_split, "Pisah", onClick = model::split)
+                    Tool(R.drawable.ic_trim_start, "Potong awal", onClick = model::trimStart)
+                    Tool(R.drawable.ic_trim_end, "Potong akhir", onClick = model::trimEnd)
+                    Tool(R.drawable.ic_volume, "Suara video") { volumeOfMusic = false }
+                    Tool(R.drawable.ic_delete, "Hapus", onClick = model::deleteSelected)
+                }
+                is Selection.Text -> {
+                    back()
+                    Tool(R.drawable.ic_edit, "Ubah") { textDialog = selection.id }
+                    Tool(R.drawable.ic_delete, "Hapus", onClick = model::deleteSelected)
+                }
+                Selection.Music -> {
+                    back()
+                    Tool(R.drawable.ic_music, "Ganti") { pickAudio.launch(arrayOf("audio/*")) }
+                    Tool(R.drawable.ic_volume, "Volume") { volumeOfMusic = true }
+                    Tool(R.drawable.ic_delete, "Hapus", onClick = model::deleteSelected)
+                }
+            }
+        }
+    }
+
+    textDialog?.let { id ->
+        val existing = timeline.texts.firstOrNull { it.id == id }
+        TextDialog(existing, close = { textDialog = null }) { content, color, size ->
+            if (existing == null) {
+                model.addText(content, color, size)
+            } else if (content.isNotBlank()) {
+                model.updateText(id) { it.copy(content = content.trim(), color = color, size = size) }
+            }
+            textDialog = null
+        }
+    }
+    volumeOfMusic?.let { music ->
+        VolumeDialog(
+            title = if (music) "Volume musik" else "Suara asli video",
+            initial = if (music) timeline.music?.volume ?: 1f else timeline.videoVolume,
+            close = { volumeOfMusic = null },
+        ) {
+            if (music) model.setMusicVolume(it) else model.setVideoVolume(it)
+            volumeOfMusic = null
+        }
     }
 }
 
 @Composable
-private fun ExportStatus(state: ExportState) {
-    when (state) {
-        ExportState.Idle -> Unit
-        is ExportState.Running -> {
-            LinearProgressIndicator(progress = { state.percent / 100f }, modifier = Modifier.fillMaxWidth())
-            Text("Mengekspor ${state.percent}% · ${formatElapsed(state.elapsedMs)}")
-        }
-        ExportState.Saving -> Text("Memeriksa hasil dan menyimpan…")
-        is ExportState.Done -> Text(
-            "Tersimpan di Movies/CapAI\n" +
-                "Waktu: ${formatElapsed(state.elapsedMs)} · ${formatSize(state.sizeBytes)}\n" +
-                "Encoder: ${state.encoder ?: "tidak dipakai (disalin tanpa encode ulang)"}" +
-                (if (state.convertedToSdr) "\nVideo HDR diubah ke SDR." else "") +
-                state.resolution?.let { "\nResolusi: $it" }.orEmpty(),
-        )
-        is ExportState.Failed -> Text(state.message, color = MaterialTheme.colorScheme.error)
+fun SmallIcon(
+    @DrawableRes icon: Int,
+    description: String,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    IconButton(onClick = onClick, enabled = enabled, modifier = modifier) {
+        Icon(painterResource(icon), contentDescription = description)
     }
+}
+
+@Composable
+private fun Tool(@DrawableRes icon: Int, label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Column(
+        Modifier
+            .alpha(if (enabled) 1f else 0.35f)
+            .clickable(enabled = enabled, onClick = onClick)
+            .widthIn(min = 68.dp)
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(painterResource(icon), contentDescription = null)
+        Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+    }
+}
+
+@Composable
+private fun VolumeDialog(title: String, initial: Float, close: () -> Unit, apply: (Float) -> Unit) {
+    var value by remember { mutableFloatStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(title) },
+        text = {
+            Column {
+                Text("${(value * 100).toInt()}%")
+                Slider(value = value, onValueChange = { value = it })
+            }
+        },
+        confirmButton = { Button(onClick = { apply(value) }) { Text("Terapkan") } },
+        dismissButton = { TextButton(onClick = close) { Text("Batal") } },
+    )
 }

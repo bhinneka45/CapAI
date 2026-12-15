@@ -28,11 +28,32 @@ class ProjectTest {
     @Test
     fun salinTanpaEncodeHanyaUntukSatuKlipUtuh() {
         val asli = ExportSettings(quality = ExportQuality.ORIGINAL)
-        assertTrue(asli.allowsCopy(listOf(clip)))
-        assertFalse(asli.allowsCopy(timeline.clips))
-        assertFalse(asli.allowsCopy(listOf(clip.copy(endMs = 5_000))))
-        assertFalse(asli.copy(fps = ExportFps.F30).allowsCopy(listOf(clip)))
-        assertFalse(asli.copy(bitrate = ExportBitrate.SMALL).allowsCopy(listOf(clip)))
+        val satu = Timeline(listOf(clip))
+        assertTrue(asli.allowsCopy(satu))
+        assertFalse(asli.allowsCopy(timeline))
+        assertFalse(asli.allowsCopy(Timeline(listOf(clip.copy(endMs = 5_000)))))
+        assertFalse(asli.copy(fps = ExportFps.F30).allowsCopy(satu))
+        assertFalse(asli.copy(bitrate = ExportBitrate.SMALL).allowsCopy(satu))
+        assertFalse(asli.allowsCopy(satu.copy(texts = listOf(TextItem(1, "a", 0, 1_000)))))
+        assertFalse(asli.allowsCopy(satu.copy(music = MusicTrack("m", "lagu", 5_000))))
+        assertFalse(asli.allowsCopy(satu.copy(videoVolume = 0f)))
+    }
+
+    @Test
+    fun teksDanMusikIkutTersimpan() {
+        val lengkap = timeline.copy(
+            texts = listOf(TextItem(3, "Halo\n\"dunia\"", 500, 3_500, 0.25f, 0.5f, 0.1f, -256)),
+            music = MusicTrack("content://audio/9", "lagu.mp3", 90_000, 0.5f),
+            videoVolume = 0.25f,
+        )
+        assertEquals(lengkap, ProjectCodec.decode(ProjectCodec.encode(lengkap)))
+    }
+
+    @Test
+    fun proyekVersiLamaTetapBisaDibuka() {
+        val lama = "{\"version\":1,\"clips\":[{\"id\":1,\"uri\":\"u\",\"sourceDurationMs\":900," +
+            "\"width\":10,\"height\":20,\"startMs\":0,\"endMs\":900}]}"
+        assertEquals(Timeline(listOf(Clip(1, "u", 900, 10, 20))), ProjectCodec.decode(lama))
     }
 
     @Test

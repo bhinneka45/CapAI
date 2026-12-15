@@ -20,6 +20,9 @@ Jawab dan tulis teks antarmuka dalam bahasa Indonesia.
 ## Struktur (`app/src/main/java/com/bhinneka/capai/`)
 - `Timeline.kt`: model klip dan riwayat. Kotlin murni, tanpa Android, wajib bertes.
 - `EditorViewModel.kt`: status editor dan pemutar. `TimelineView.kt`: gambar timeline.
+- `HomeScreen.kt`, `EditorScreen.kt`, `Preview.kt`, `ExportDialog.kt`: tampilan.
+- `TextRenderer.kt`: satu-satunya penggambar teks, dipakai pratinjau dan ekspor.
+  `TimelineTextOverlay.kt` menempelkannya saat ekspor.
 - `Exporter.kt`: ekspor dengan Media3 Transformer. `GalleryStore.kt`: simpan ke Galeri.
 - `ProjectCodec.kt` (murni, bertes) dan `ProjectStore.kt`: proyek tersimpan otomatis.
   Kalau bentuk `Clip` berubah, proyek versi lama harus tetap bisa dibuka.
@@ -50,7 +53,7 @@ Jawab dan tulis teks antarmuka dalam bahasa Indonesia.
 - Encoder bisa "berhasil" tetapi menulis gambar hitam (terlihat di 4K, Poco X8 Pro Max), jadi
   hasil selalu diperiksa (`OutputCheck.kt`) sebelum disimpan.
 - Jangan pakai `FrameDropEffect` bawaan (androidx/media#3534); pakai `FrameLimitEffect`.
-- "Asli" hanya disalin tanpa encode kalau satu klip utuh.
+- "Asli" hanya disalin tanpa encode kalau satu klip utuh tanpa teks, musik, dan ubahan volume.
 - Belum diuji khusus: gabungan klip HDR dengan SDR, dan klip beda rasio.
 
 ## Checklist 6 lapis
