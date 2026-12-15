@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -14,6 +15,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import java.io.IOException
@@ -34,6 +36,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         data class Text(val id: Long) : Selection
         data object Music : Selection
     }
+
+    /** Filter klip yang sedang tampil di pratinjau. */
+    var previewFilter by mutableStateOf(FilterType.NONE)
+        private set
+
+    /** Rasio gambar video yang sedang diputar (lebar per tinggi), 0 kalau belum diketahui. */
+    var videoRatio by mutableFloatStateOf(0f)
+        private set
 
     var inEditor by mutableStateOf(false)
         private set
@@ -68,7 +78,6 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var restoring: Job? = null
     private var scrubbing = false
     private var musicActive = false
-    private var previewFilter = FilterType.NONE
     private var lastMusicSeek = 0L
 
     init {
@@ -83,6 +92,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = applyPreviewFilter()
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    videoRatio = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
+                }
+            }
 
             override fun onPlayerError(error: PlaybackException) {
                 message = "Video tidak bisa diputar: ${error.errorCodeName}"
@@ -263,13 +278,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         apply(if (all) timeline.setFilterForAll(filter) else timeline.setFilter(index, filter), positionMs)
     }
 
-    /** Pemutar punya satu daftar efek untuk semua item, jadi diganti mengikuti klip yang tampil. */
+    /** Warna pratinjau mengikuti klip yang tampil; ekspor memakai efek Media3 sendiri. */
     private fun applyPreviewFilter() {
-        val clip = timeline.clips.getOrNull(player.currentMediaItemIndex)
-        val filter = clip?.filter ?: FilterType.NONE
-        if (filter == previewFilter) return
-        previewFilter = filter
-        player.setVideoEffects(filter.effects())
+        previewFilter = timeline.clips.getOrNull(player.currentMediaItemIndex)?.filter ?: FilterType.NONE
     }
 
     fun setVideoVolume(volume: Float) = apply(timeline.copy(videoVolume = volume), positionMs)

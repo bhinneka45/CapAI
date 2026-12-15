@@ -1,5 +1,7 @@
 package com.bhinneka.capai
 
+import android.view.TextureView
+import android.view.View
 import androidx.annotation.OptIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -25,7 +27,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.ui.PlayerView
+import androidx.media3.ui.AspectRatioFrameLayout
 import com.bhinneka.capai.EditorViewModel.Selection
 
 /** Pratinjau dengan rasio yang sama dengan hasil ekspor. Teks bisa diketuk dan digeser. */
@@ -52,14 +54,25 @@ fun Preview(model: EditorViewModel) {
     }
 
     Box(Modifier.aspectRatio(first.width.toFloat() / first.height).onSizeChanged { size = it }) {
+        // TextureView dipakai (bukan PlayerView) karena warnanya bisa difilter lewat lapisan tampilan.
         AndroidView(
-            factory = {
-                PlayerView(it).apply {
-                    useController = false
-                    player = model.player
+            factory = { context ->
+                AspectRatioFrameLayout(context).apply {
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    addView(TextureView(context).also { model.player.setVideoTextureView(it) })
                 }
             },
-            onRelease = { it.player = null },
+            update = { frame ->
+                val ratio = model.videoRatio.takeIf { it > 0f } ?: (first.width.toFloat() / first.height)
+                frame.setAspectRatio(ratio)
+                (frame.getChildAt(0) as TextureView).setLayerType(
+                    if (model.previewFilter == FilterType.NONE) View.LAYER_TYPE_NONE else View.LAYER_TYPE_HARDWARE,
+                    model.previewFilter.previewPaint(),
+                )
+            },
+            onRelease = { frame ->
+                model.player.clearVideoTextureView(frame.getChildAt(0) as TextureView)
+            },
             modifier = Modifier.fillMaxSize(),
         )
         Canvas(
