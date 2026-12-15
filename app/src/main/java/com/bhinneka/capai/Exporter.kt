@@ -15,6 +15,7 @@ import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
+import androidx.media3.effect.TextureOverlay
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
@@ -163,8 +164,17 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
                 addAll(clip.filter.effects())
                 add(Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT))
                 val start = timeline.startOf(index)
-                val texts = timeline.texts.filter { it.startMs < start + clip.durationMs && it.endMs > start }
-                if (texts.isNotEmpty()) add(OverlayEffect(listOf(TimelineTextOverlay(start, texts, width, height))))
+                val end = start + clip.durationMs
+                val texts = timeline.texts.filter { it.startMs < end && it.endMs > start }
+                val stickers = timeline.stickers.filter { it.startMs < end && it.endMs > start }
+                val hasFade = (clip.transition != TransitionType.NONE && index < task.clips.lastIndex) ||
+                    (index > 0 && task.clips[index - 1].transition != TransitionType.NONE)
+                // Penutup transisi paling akhir supaya menutupi teks dan stiker juga.
+                val layers = buildList<TextureOverlay> {
+                    if (texts.isNotEmpty() || stickers.isNotEmpty()) add(TimelineTextOverlay(start, texts, stickers, width, height))
+                    if (hasFade) add(FadeOverlay(timeline, index, width, height))
+                }
+                if (layers.isNotEmpty()) add(OverlayEffect(layers))
             }
             val audioEffects = if (mixing) listOf(volume(timeline.videoVolume)) else emptyList()
             EditedMediaItem.Builder(media.build())

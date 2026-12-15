@@ -12,6 +12,40 @@ enum class FilterType(val label: String) {
     MONO("Hitam putih"),
 }
 
+/** Efek di sambungan sebuah klip dengan klip sesudahnya. */
+enum class TransitionType(val label: String, val color: Int) {
+    NONE("Tanpa transisi", 0),
+    FADE_BLACK("Memudar lewat hitam", 0xFF000000.toInt()),
+    FADE_WHITE("Kilatan putih", 0xFFFFFFFF.toInt()),
+}
+
+/** Pemudaran di satu titik: warna layar penutup dan seberapa pekat (0..1). */
+data class Fade(val color: Int, val alpha: Float)
+
+enum class StickerShape(val label: String) {
+    STAR("Bintang"),
+    HEART("Hati"),
+    SPARKLE("Kilau"),
+    ARROW("Panah"),
+    BUBBLE("Balon"),
+    RING("Cincin"),
+}
+
+/** Stiker bentuk di atas video. [size] relatif terhadap sisi pendek video. */
+data class StickerItem(
+    val id: Long,
+    val shape: StickerShape,
+    val startMs: Long,
+    val endMs: Long,
+    val x: Float = 0.5f,
+    val y: Float = 0.4f,
+    val size: Float = 0.22f,
+    val color: Int = 0xFFFFD84D.toInt(),
+) {
+    val durationMs: Long get() = endMs - startMs
+    fun isVisibleAt(positionMs: Long): Boolean = positionMs >= startMs && positionMs < endMs
+}
+
 /** Potongan video pada timeline. [startMs] dan [endMs] mengacu ke waktu di video sumber. */
 data class Clip(
     val id: Long,
@@ -25,6 +59,7 @@ data class Clip(
     val endMs: Long = sourceDurationMs,
     val filter: FilterType = FilterType.NONE,
     val speed: Float = 1f,
+    val transition: TransitionType = TransitionType.NONE,
 ) {
     /** Lama klip di timeline: bagian sumber yang diputar, dibagi kecepatan. */
     val durationMs: Long get() = ((endMs - startMs) / speed).roundToLong()
@@ -62,6 +97,7 @@ data class Timeline(
     val texts: List<TextItem> = emptyList(),
     val music: MusicTrack? = null,
     val videoVolume: Float = 1f,
+    val stickers: List<StickerItem> = emptyList(),
 ) {
 
     val durationMs: Long get() = clips.sumOf { it.durationMs }
@@ -128,13 +164,51 @@ data class Timeline(
         if (newSpeed == clip.speed) return this
         val changed = copy(clips = clips.toMutableList().apply { set(index, clip.copy(speed = newSpeed)) })
         val total = changed.durationMs
-        val fitted = texts.mapNotNull {
-            val start = it.startMs.coerceAtMost(total)
-            val end = it.endMs.coerceAtMost(total)
-            if (end - start >= MIN_CLIP_MS) it.copy(startMs = start, endMs = end) else null
-        }
-        return changed.copy(texts = fitted)
+        fun fit(start: Long, end: Long): Pair<Long, Long>? =
+            (start.coerceAtMost(total) to end.coerceAtMost(total)).takeIf { it.second - it.first >= MIN_CLIP_MS }
+        return changed.copy(
+            texts = texts.mapNotNull { item -> fit(item.startMs, item.endMs)?.let { item.copy(startMs = it.first, endMs = it.second) } },
+            stickers = stickers.mapNotNull { item -> fit(item.startMs, item.endMs)?.let { item.copy(startMs = it.first, endMs = it.second) } },
+        )
     }
+
+    /** Transisi di ujung klip [index]; klip terakhir tidak punya sambungan. */
+    fun setTransition(index: Int, type: TransitionType): Timeline {
+        val clip = clips.getOrNull(index) ?: return this
+        if (index >= clips.lastIndex || clip.transition == type) return this
+        return copy(clips = clips.toMutableList().apply { set(index, clip.copy(transition = type)) })
+    }
+
+    /** Lama transisi di sambungan [index] dan klip sesudahnya, dibatasi separuh klip terpendek. */
+    fun transitionLengthMs(index: Int): Long {
+        val next = clips.getOrNull(index + 1) ?: return 0
+        return minOf(TRANSITION_MS, clips[index].durationMs / 2, next.durationMs / 2)
+    }
+
+    /** Penutup layar pada [offsetMs] dari awal klip [index], atau null kalau tidak ada. */
+    fun fadeAt(index: Int, offsetMs: Long): Fade? {
+        val clip = clips.getOrNull(index) ?: return null
+        var best: Fade? = null
+        if (clip.transition != TransitionType.NONE) {
+            val length = transitionLengthMs(index)
+            val into = offsetMs - (clip.durationMs - length)
+            if (length > 0 && into > 0) best = Fade(clip.transition.color, (into.toFloat() / length).coerceIn(0f, 1f))
+        }
+        val before = clips.getOrNull(index - 1)
+        if (before != null && before.transition != TransitionType.NONE) {
+            val length = transitionLengthMs(index - 1)
+            if (length > 0 && offsetMs < length) {
+                val alpha = (1f - offsetMs.toFloat() / length).coerceIn(0f, 1f)
+                if (best == null || alpha > best.alpha) best = Fade(before.transition.color, alpha)
+            }
+        }
+        return best
+    }
+
+    fun updateSticker(id: Long, edit: (StickerItem) -> StickerItem): Timeline =
+        copy(stickers = stickers.map { if (it.id == id) edit(it) else it })
+
+    fun removeSticker(id: Long): Timeline = copy(stickers = stickers.filterNot { it.id == id })
 
     fun setFilterForAll(filter: FilterType): Timeline = copy(clips = clips.map { it.copy(filter = filter) })
 
@@ -157,6 +231,7 @@ data class Timeline(
     companion object {
         const val MIN_CLIP_MS = 100L
         const val MIN_SPEED = 0.25f
+        const val TRANSITION_MS = 500L
         const val MAX_SPEED = 4f
     }
 }

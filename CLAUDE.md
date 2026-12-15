@@ -30,6 +30,8 @@ Jawab dan tulis teks antarmuka dalam bahasa Indonesia.
   (`ExoPlayer.setVideoEffects` tidak tampil di Poco X8 Pro Max). Ubah keduanya bersamaan.
 - Waktu klip: `startMs`/`endMs` adalah waktu video sumber, `durationMs` waktu timeline (dibagi
   `speed`). Jangan mencampur keduanya; pakai `Clip.sourceTime()`.
+- `Stickers.kt`: bentuk stiker (buatan sendiri) dan `LayerRenderer` (stiker lalu teks).
+  `FadeOverlay.kt`: penutup layar transisi saat ekspor; pratinjau memakai `Timeline.fadeAt` yang sama.
 - `ExportSettings.kt`: pilihan resolusi, fps, dan bitrate.
 - `CrashLog.kt`: catatan galat di HP.
 - `Updater.kt` dan `SettingsDialog.kt`: pembaruan dari halaman Releases.

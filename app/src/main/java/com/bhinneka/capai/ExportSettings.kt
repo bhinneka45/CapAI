@@ -29,7 +29,7 @@ data class ExportSettings(
 ) {
     /** Video boleh disalin tanpa encode hanya kalau tidak ada yang perlu diubah. */
     fun allowsCopy(timeline: Timeline): Boolean = allowsCopy(timeline.clips) &&
-        timeline.texts.isEmpty() && timeline.clips.all { it.filter == FilterType.NONE && it.speed == 1f } && timeline.music == null && timeline.videoVolume == 1f
+        timeline.texts.isEmpty() && timeline.stickers.isEmpty() && timeline.clips.all { it.filter == FilterType.NONE && it.speed == 1f } && timeline.music == null && timeline.videoVolume == 1f
 
     private fun allowsCopy(clips: List<Clip>): Boolean =
         quality == ExportQuality.ORIGINAL && fps == ExportFps.ORIGINAL && bitrate == ExportBitrate.AUTO &&

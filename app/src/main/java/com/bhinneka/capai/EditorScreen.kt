@@ -121,6 +121,9 @@ private fun Editor(model: EditorViewModel, openSettings: () -> Unit, openExport:
     var volumeOfMusic by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var showFilter by rememberSaveable { mutableStateOf(false) }
     var showSpeed by rememberSaveable { mutableStateOf(false) }
+    var showTransition by rememberSaveable { mutableStateOf(false) }
+    // null: tertutup; 0: stiker baru; selain itu id stiker yang diubah.
+    var stickerDialog by rememberSaveable { mutableStateOf<Long?>(null) }
     val timeline = model.timeline
     val hasClips = timeline.clips.isNotEmpty()
 
@@ -196,6 +199,10 @@ private fun Editor(model: EditorViewModel, openSettings: () -> Unit, openExport:
                         model.pause()
                         textDialog = 0L
                     }
+                    Tool(R.drawable.ic_sticker, "Stiker", hasClips) {
+                        model.pause()
+                        stickerDialog = 0L
+                    }
                     Tool(R.drawable.ic_volume, "Suara video", hasClips) { volumeOfMusic = false }
                     Tool(R.drawable.ic_add, "Video", onClick = pickVideos)
                 }
@@ -205,6 +212,11 @@ private fun Editor(model: EditorViewModel, openSettings: () -> Unit, openExport:
                     Tool(R.drawable.ic_trim_start, "Potong awal", onClick = model::trimStart)
                     Tool(R.drawable.ic_trim_end, "Potong akhir", onClick = model::trimEnd)
                     Tool(R.drawable.ic_speed, "Kecepatan") { showSpeed = true }
+                    Tool(
+                        R.drawable.ic_transition,
+                        "Transisi",
+                        timeline.clips.indexOfFirst { it.id == selection.id } in 0 until timeline.clips.lastIndex,
+                    ) { showTransition = true }
                     Tool(R.drawable.ic_filter, "Filter") { showFilter = true }
                     Tool(R.drawable.ic_volume, "Suara video") { volumeOfMusic = false }
                     Tool(R.drawable.ic_delete, "Hapus", onClick = model::deleteSelected)
@@ -212,6 +224,11 @@ private fun Editor(model: EditorViewModel, openSettings: () -> Unit, openExport:
                 is Selection.Text -> {
                     back()
                     Tool(R.drawable.ic_edit, "Ubah") { textDialog = selection.id }
+                    Tool(R.drawable.ic_delete, "Hapus", onClick = model::deleteSelected)
+                }
+                is Selection.Sticker -> {
+                    back()
+                    Tool(R.drawable.ic_edit, "Ubah") { stickerDialog = selection.id }
                     Tool(R.drawable.ic_delete, "Hapus", onClick = model::deleteSelected)
                 }
                 Selection.Music -> {
@@ -233,6 +250,27 @@ private fun Editor(model: EditorViewModel, openSettings: () -> Unit, openExport:
                 model.updateText(id) { it.copy(content = content.trim(), color = color, size = size) }
             }
             textDialog = null
+        }
+    }
+    stickerDialog?.let { id ->
+        val existing = timeline.stickers.firstOrNull { it.id == id }
+        StickerDialog(existing, close = { stickerDialog = null }) { shape, color, size ->
+            if (existing == null) {
+                model.addSticker(shape, color, size)
+            } else {
+                model.updateSticker(id) { it.copy(shape = shape, color = color, size = size) }
+            }
+            stickerDialog = null
+        }
+    }
+    if (showTransition) {
+        val current = (model.selection as? Selection.ClipItem)?.id
+        TransitionDialog(
+            current = timeline.clips.firstOrNull { it.id == current }?.transition ?: TransitionType.NONE,
+            close = { showTransition = false },
+        ) {
+            model.setTransition(it)
+            showTransition = false
         }
     }
     if (showSpeed) {

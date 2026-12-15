@@ -34,6 +34,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         data object None : Selection
         data class ClipItem(val id: Long) : Selection
         data class Text(val id: Long) : Selection
+        data class Sticker(val id: Long) : Selection
         data object Music : Selection
     }
 
@@ -118,7 +119,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val loaded = withContext(Dispatchers.IO) { store.load() }
         message = loaded.problem
         if (loaded.timeline.clips.isEmpty()) return@launch
-        val ids = loaded.timeline.clips.map { it.id } + loaded.timeline.texts.map { it.id }
+        val ids = loaded.timeline.clips.map { it.id } + loaded.timeline.texts.map { it.id } +
+            loaded.timeline.stickers.map { it.id }
         nextId = ids.max() + 1
         // Tidak disimpan ulang: klip yang hilang sementara tetap ada di berkas sampai ada editan baru.
         history = History(loaded.timeline)
@@ -238,6 +240,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val next = when (val current = selection) {
             is Selection.ClipItem -> timeline.delete(timeline.clips.indexOfFirst { it.id == current.id })
             is Selection.Text -> timeline.removeText(current.id)
+            is Selection.Sticker -> timeline.removeSticker(current.id)
             Selection.Music -> timeline.copy(music = null)
             Selection.None -> return
         }
@@ -284,6 +287,23 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         previewFilter = clip?.filter ?: FilterType.NONE
         val speed = clip?.speed ?: 1f
         if (player.playbackParameters.speed != speed) player.setPlaybackSpeed(speed)
+    }
+
+    fun addSticker(shape: StickerShape, color: Int, size: Float) {
+        if (timeline.clips.isEmpty()) return
+        val total = timeline.durationMs
+        val start = positionMs.coerceAtMost((total - STICKER_DURATION_MS).coerceAtLeast(0))
+        val sticker = StickerItem(nextId++, shape, start, minOf(start + STICKER_DURATION_MS, total), color = color, size = size)
+        apply(timeline.copy(stickers = timeline.stickers + sticker), start)
+        selection = Selection.Sticker(sticker.id)
+    }
+
+    fun updateSticker(id: Long, edit: (StickerItem) -> StickerItem) = apply(timeline.updateSticker(id, edit), positionMs)
+
+    fun setTransition(type: TransitionType) {
+        val current = selection as? Selection.ClipItem ?: return
+        val index = timeline.clips.indexOfFirst { it.id == current.id }
+        apply(timeline.setTransition(index, type), positionMs)
     }
 
     fun setSpeed(speed: Float) {
@@ -459,6 +479,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private companion object {
         const val END_TOLERANCE_MS = 50L
         const val TEXT_DURATION_MS = 3_000L
+        const val STICKER_DURATION_MS = 3_000L
         const val MUSIC_DRIFT_MS = 600L
         const val MUSIC_RESYNC_COOLDOWN_MS = 3_000L
     }

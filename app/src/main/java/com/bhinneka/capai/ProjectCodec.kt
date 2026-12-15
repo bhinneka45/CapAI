@@ -23,7 +23,8 @@ object ProjectCodec {
                     .put("startMs", clip.startMs)
                     .put("endMs", clip.endMs)
                     .put("filter", clip.filter.name)
-                    .put("speed", clip.speed.toDouble()),
+                    .put("speed", clip.speed.toDouble())
+                    .put("transition", clip.transition.name),
             )
         }
         val texts = JSONArray()
@@ -40,10 +41,25 @@ object ProjectCodec {
                     .put("color", text.color),
             )
         }
+        val stickers = JSONArray()
+        timeline.stickers.forEach { sticker ->
+            stickers.put(
+                JSONObject()
+                    .put("id", sticker.id)
+                    .put("shape", sticker.shape.name)
+                    .put("startMs", sticker.startMs)
+                    .put("endMs", sticker.endMs)
+                    .put("x", sticker.x.toDouble())
+                    .put("y", sticker.y.toDouble())
+                    .put("size", sticker.size.toDouble())
+                    .put("color", sticker.color),
+            )
+        }
         val json = JSONObject()
             .put("version", VERSION)
             .put("clips", clips)
             .put("texts", texts)
+            .put("stickers", stickers)
             .put("videoVolume", timeline.videoVolume.toDouble())
         timeline.music?.let {
             json.put(
@@ -73,6 +89,7 @@ object ProjectCodec {
                 endMs = item.getLong("endMs"),
                 // Nama filter yang tidak dikenal (dari versi lain) dianggap tanpa filter.
                 filter = FilterType.entries.firstOrNull { it.name == item.optString("filter") } ?: FilterType.NONE,
+                transition = TransitionType.entries.firstOrNull { it.name == item.optString("transition") } ?: TransitionType.NONE,
                 speed = item.optDouble("speed", 1.0).toFloat().coerceIn(Timeline.MIN_SPEED, Timeline.MAX_SPEED),
             )
         }
@@ -95,6 +112,22 @@ object ProjectCodec {
                 color = item.getInt("color"),
             )
         }
+        val stickerArray = json.optJSONArray("stickers") ?: JSONArray()
+        val stickers = (0 until stickerArray.length()).mapNotNull { index ->
+            val item = stickerArray.getJSONObject(index)
+            // Bentuk yang tidak dikenal (dari versi lain) dilewati, bukan membatalkan seluruh proyek.
+            val shape = StickerShape.entries.firstOrNull { it.name == item.optString("shape") } ?: return@mapNotNull null
+            StickerItem(
+                id = item.getLong("id"),
+                shape = shape,
+                startMs = item.getLong("startMs"),
+                endMs = item.getLong("endMs"),
+                x = item.getDouble("x").toFloat(),
+                y = item.getDouble("y").toFloat(),
+                size = item.getDouble("size").toFloat(),
+                color = item.getInt("color"),
+            )
+        }
         val music = json.optJSONObject("music")?.let {
             MusicTrack(
                 uri = it.getString("uri"),
@@ -104,7 +137,7 @@ object ProjectCodec {
             )
         }
         val volume = json.optDouble("videoVolume", 1.0).toFloat()
-        if (json.getInt("version") == VERSION && valid) Timeline(clips, texts, music, volume) else null
+        if (json.getInt("version") == VERSION && valid) Timeline(clips, texts, music, volume, stickers) else null
     } catch (e: JSONException) {
         null
     }
