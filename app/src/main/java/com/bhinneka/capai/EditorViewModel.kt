@@ -54,7 +54,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     val thumbnails = Thumbnails(application, viewModelScope)
     val updater = Updater(application, viewModelScope)
     val player: ExoPlayer = ExoPlayer.Builder(application).build()
-    private val musicPlayer: ExoPlayer = ExoPlayer.Builder(application).build()
+    private val musicPlayer: ExoPlayer = ExoPlayer.Builder(application).build().apply {
+        // Seek ke titik terdekat jauh lebih cepat pada MP3 tanpa indeks.
+        setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
+    }
 
     var exportSettings by mutableStateOf(ExportSettings())
         private set
@@ -64,6 +67,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var nextId = 1L
     private var restoring: Job? = null
     private var scrubbing = false
+    private var musicActive = false
+    private var lastMusicSeek = 0L
 
     init {
         if (updater.autoCheck) updater.check(silent = true)
@@ -326,6 +331,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun updateMusic() {
+        musicActive = false
         val music = timeline.music
         val loaded = musicPlayer.currentMediaItem?.localConfiguration?.uri?.toString()
         if (music == null) {
@@ -339,17 +345,30 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** Musik mengikuti pemutar video; dikoreksi kalau selisihnya mulai terasa. */
+    /**
+     * Musik dimulai sekali dari posisi video lalu dibiarkan berjalan sendiri. Koreksi hanya
+     * dilakukan kalau selisihnya besar dan musik sudah siap; seek berulang membuat suara putus.
+     */
     private fun syncMusic() {
         val music = timeline.music
         if (music == null || !player.isPlaying || positionMs >= music.durationMs) {
             musicPlayer.pause()
+            musicActive = false
             return
         }
-        if (!musicPlayer.playWhenReady || kotlin.math.abs(musicPlayer.currentPosition - positionMs) > 250) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!musicActive) {
+            musicActive = true
+            lastMusicSeek = now
+            musicPlayer.seekTo(positionMs)
+            musicPlayer.play()
+        } else if (musicPlayer.playbackState == Player.STATE_READY &&
+            now - lastMusicSeek > MUSIC_RESYNC_COOLDOWN_MS &&
+            kotlin.math.abs(musicPlayer.currentPosition - positionMs) > MUSIC_DRIFT_MS
+        ) {
+            lastMusicSeek = now
             musicPlayer.seekTo(positionMs)
         }
-        musicPlayer.play()
     }
 
     /** Menyusun ulang daftar putar setelah timeline berubah. */
@@ -396,5 +415,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private companion object {
         const val END_TOLERANCE_MS = 50L
         const val TEXT_DURATION_MS = 3_000L
+        const val MUSIC_DRIFT_MS = 600L
+        const val MUSIC_RESYNC_COOLDOWN_MS = 3_000L
     }
 }
