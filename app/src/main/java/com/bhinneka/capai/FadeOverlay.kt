@@ -5,6 +5,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.common.OverlaySettings
+import androidx.media3.effect.StaticOverlaySettings
 
 /** Penutup layar satu warna untuk transisi pada klip [index]; kepekatannya diatur lewat alpha. */
 @OptIn(UnstableApi::class)
@@ -37,6 +38,6 @@ class FadeOverlay(
 
     override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
         update(presentationTimeUs)
-        return OverlaySettings.Builder().setAlphaScale(fade?.alpha ?: 0f).build()
+        return StaticOverlaySettings.Builder().setAlphaScale(fade?.alpha ?: 0f).build()
     }
 }
