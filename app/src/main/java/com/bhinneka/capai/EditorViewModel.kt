@@ -280,7 +280,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Warna pratinjau mengikuti klip yang tampil; ekspor memakai efek Media3 sendiri. */
     private fun applyPreviewFilter() {
-        previewFilter = timeline.clips.getOrNull(player.currentMediaItemIndex)?.filter ?: FilterType.NONE
+        val clip = timeline.clips.getOrNull(player.currentMediaItemIndex)
+        previewFilter = clip?.filter ?: FilterType.NONE
+        val speed = clip?.speed ?: 1f
+        if (player.playbackParameters.speed != speed) player.setPlaybackSpeed(speed)
+    }
+
+    fun setSpeed(speed: Float) {
+        val current = selection as? Selection.ClipItem ?: return
+        val index = timeline.clips.indexOfFirst { it.id == current.id }
+        apply(timeline.setSpeed(index, speed), positionMs)
     }
 
     fun setVideoVolume(volume: Float) = apply(timeline.copy(videoVolume = volume), positionMs)
@@ -321,7 +330,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun seek(target: Long) {
         positionMs = target.coerceIn(0, timeline.durationMs)
         val cursor = timeline.locate(positionMs) ?: return
-        player.seekTo(cursor.index, cursor.offsetMs)
+        // Posisi pemutar dihitung di video sumber, jadi dikali kecepatan klip.
+        player.seekTo(cursor.index, (cursor.offsetMs * timeline.clips[cursor.index].speed).toLong())
+        applyPreviewFilter()
     }
 
     private fun edit(next: Timeline, newPosition: Long) {
@@ -433,7 +444,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
         val index = player.currentMediaItemIndex
         if (index in timeline.clips.indices) {
-            val offset = player.currentPosition.coerceIn(0, timeline.clips[index].durationMs)
+            val clip = timeline.clips[index]
+            val offset = (player.currentPosition / clip.speed).toLong().coerceIn(0, clip.durationMs)
             positionMs = timeline.startOf(index) + offset
         }
     }

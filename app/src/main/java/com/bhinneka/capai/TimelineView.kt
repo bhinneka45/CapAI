@@ -62,9 +62,9 @@ private sealed interface Drag {
 private fun preview(timeline: Timeline, drag: Drag?): Timeline = when (drag) {
     is Drag.TrimClip -> timeline.clips.getOrNull(drag.index)?.let {
         if (drag.left) {
-            timeline.trimClip(drag.index, it.startMs + drag.deltaMs, it.endMs)
+            timeline.trimClip(drag.index, it.startMs + (drag.deltaMs * it.speed).toLong(), it.endMs)
         } else {
-            timeline.trimClip(drag.index, it.startMs, it.endMs + drag.deltaMs)
+            timeline.trimClip(drag.index, it.startMs, it.endMs + (drag.deltaMs * it.speed).toLong())
         }
     } ?: timeline
     is Drag.TrimText -> timeline.updateText(drag.id) {
@@ -372,7 +372,7 @@ private fun DrawScope.drawClip(
         drawRect(Color(0xFF2A2D36), Offset(left, top), Size(width, height), alpha)
         var x = left + (maxOf(0f, -left) / height).toInt() * height
         while (x < left + width && x < size.width) {
-            val sourceMs = clip.startMs + ((x - left) / scale).toLong()
+            val sourceMs = clip.sourceTime(((x - left) / scale).toLong())
             thumbnails.get(clip.uri, sourceMs / 1000)?.let { image ->
                 val side = minOf(image.width, image.height)
                 drawImage(

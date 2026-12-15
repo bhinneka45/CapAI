@@ -14,7 +14,7 @@ android {
         targetSdk = 35
         // Di GitHub Actions angkanya naik tiap build, supaya aplikasi tahu ada versi baru.
         versionCode = System.getenv("VERSION_CODE")?.toInt() ?: 3
-        versionName = "0.6.1"
+        versionName = "0.7.0"
     }
 
     // Kunci datang dari GitHub Secrets. Tanpa itu dipakai kunci debug bawaan, hanya untuk mengetes.

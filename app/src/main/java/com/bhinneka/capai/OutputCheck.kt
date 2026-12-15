@@ -20,7 +20,7 @@ fun hasBlackFrames(context: Context, output: String, timeline: Timeline): Boolea
         val clip = timeline.clips[cursor.index]
         val result = luma(context, Uri.fromFile(java.io.File(output)), position) ?: return@any false
         if (result >= 4.0) return@any false
-        val source = luma(context, Uri.parse(clip.uri), clip.startMs + cursor.offsetMs) ?: return@any false
+        val source = luma(context, Uri.parse(clip.uri), clip.sourceTime(cursor.offsetMs)) ?: return@any false
         isUnexpectedBlack(result, source)
     }
 

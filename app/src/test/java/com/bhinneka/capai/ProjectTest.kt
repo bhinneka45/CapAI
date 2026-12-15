@@ -67,6 +67,38 @@ class ProjectTest {
     }
 
     @Test
+    fun kecepatanMengubahDurasiDanPosisiSumber() {
+        val cepat = clip.copy(speed = 2f)
+        assertEquals(5_000, cepat.durationMs)
+        assertEquals(20_000, clip.copy(endMs = 10_000, speed = 0.5f).durationMs)
+        assertEquals(4_000, cepat.sourceTime(2_000))
+        // Pisah di detik ke-2 timeline = detik ke-4 sumber.
+        val hasil = Timeline(listOf(cepat)).split(2_000, 9)
+        assertEquals(4_000, hasil.clips[0].endMs)
+        assertEquals(2_000, hasil.clips[0].durationMs)
+        assertEquals(3_000, hasil.clips[1].durationMs)
+        assertEquals(2f, hasil.clips[1].speed)
+    }
+
+    @Test
+    fun ubahKecepatanMerapikanTeks() {
+        val awal = Timeline(listOf(clip), listOf(TextItem(1, "a", 6_000, 9_000), TextItem(2, "b", 1_000, 8_000)))
+        val hasil = awal.setSpeed(0, 2f)
+        assertEquals(5_000, hasil.durationMs)
+        assertEquals(listOf(2L), hasil.texts.map { it.id })
+        assertEquals(5_000, hasil.texts[0].endMs)
+        assertEquals(awal, awal.setSpeed(0, 1f))
+        assertEquals(Timeline.MAX_SPEED, awal.setSpeed(0, 99f).clips[0].speed)
+    }
+
+    @Test
+    fun kecepatanTersimpanDanMematikanSalinan() {
+        val cepat = Timeline(listOf(clip.copy(speed = 1.5f)))
+        assertEquals(cepat, ProjectCodec.decode(ProjectCodec.encode(cepat)))
+        assertFalse(ExportSettings(quality = ExportQuality.ORIGINAL).allowsCopy(cepat))
+    }
+
+    @Test
     fun proyekVersiLamaTetapBisaDibuka() {
         val lama = "{\"version\":1,\"clips\":[{\"id\":1,\"uri\":\"u\",\"sourceDurationMs\":900," +
             "\"width\":10,\"height\":20,\"startMs\":0,\"endMs\":900}]}"

@@ -158,7 +158,8 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
             val videoEffects = buildList<Effect> {
                 if (!encode) return@buildList
                 val limit = task.settings.fps.limit
-                if (limit != null && clip.fps > limit) add(FrameLimitEffect(limit))
+                // Setelah dipercepat, frame datang lebih rapat dari fps asli.
+                if (limit != null && clip.fps * clip.speed > limit) add(FrameLimitEffect(limit))
                 addAll(clip.filter.effects())
                 add(Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT))
                 val start = timeline.startOf(index)
@@ -168,6 +169,7 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
             val audioEffects = if (mixing) listOf(volume(timeline.videoVolume)) else emptyList()
             EditedMediaItem.Builder(media.build())
                 .setEffects(Effects(audioEffects, videoEffects))
+                .apply { if (encode && clip.speed != 1f) setSpeed(ConstantSpeed(clip.speed)) }
                 .build()
         }
         val sequences = mutableListOf(EditedMediaItemSequence.withAudioAndVideoFrom(items))

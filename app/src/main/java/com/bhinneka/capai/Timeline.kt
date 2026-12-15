@@ -1,5 +1,7 @@
 package com.bhinneka.capai
 
+import kotlin.math.roundToLong
+
 enum class FilterType(val label: String) {
     NONE("Asli"),
     BRIGHT("Cerah"),
@@ -22,8 +24,14 @@ data class Clip(
     val startMs: Long = 0,
     val endMs: Long = sourceDurationMs,
     val filter: FilterType = FilterType.NONE,
+    val speed: Float = 1f,
 ) {
-    val durationMs: Long get() = endMs - startMs
+    /** Lama klip di timeline: bagian sumber yang diputar, dibagi kecepatan. */
+    val durationMs: Long get() = ((endMs - startMs) / speed).roundToLong()
+
+    /** Waktu di video sumber untuk posisi [offsetMs] dari awal klip di timeline. */
+    fun sourceTime(offsetMs: Long): Long = startMs + (offsetMs * speed).toLong()
+
     val isTrimmed: Boolean get() = startMs > 0 || endMs < sourceDurationMs
 }
 
@@ -113,6 +121,21 @@ data class Timeline(
         return copy(clips = clips.toMutableList().apply { set(index, clip.copy(filter = filter)) })
     }
 
+    /** Mengubah kecepatan sebuah klip. Teks yang jadi di luar durasi baru dirapikan. */
+    fun setSpeed(index: Int, speed: Float): Timeline {
+        val clip = clips.getOrNull(index) ?: return this
+        val newSpeed = speed.coerceIn(MIN_SPEED, MAX_SPEED)
+        if (newSpeed == clip.speed) return this
+        val changed = copy(clips = clips.toMutableList().apply { set(index, clip.copy(speed = newSpeed)) })
+        val total = changed.durationMs
+        val fitted = texts.mapNotNull {
+            val start = it.startMs.coerceAtMost(total)
+            val end = it.endMs.coerceAtMost(total)
+            if (end - start >= MIN_CLIP_MS) it.copy(startMs = start, endMs = end) else null
+        }
+        return changed.copy(texts = fitted)
+    }
+
     fun setFilterForAll(filter: FilterType): Timeline = copy(clips = clips.map { it.copy(filter = filter) })
 
     fun updateText(id: Long, edit: (TextItem) -> TextItem): Timeline =
@@ -127,12 +150,14 @@ data class Timeline(
         if (cursor.offsetMs < MIN_CLIP_MS || clip.durationMs - cursor.offsetMs < MIN_CLIP_MS) return this
         val result = clips.toMutableList()
         result.removeAt(cursor.index)
-        result.addAll(cursor.index, edit(clip, clip.startMs + cursor.offsetMs))
+        result.addAll(cursor.index, edit(clip, clip.sourceTime(cursor.offsetMs)))
         return copy(clips = result)
     }
 
     companion object {
         const val MIN_CLIP_MS = 100L
+        const val MIN_SPEED = 0.25f
+        const val MAX_SPEED = 4f
     }
 }
 

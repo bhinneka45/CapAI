@@ -22,7 +22,8 @@ object ProjectCodec {
                     .put("fps", clip.fps)
                     .put("startMs", clip.startMs)
                     .put("endMs", clip.endMs)
-                    .put("filter", clip.filter.name),
+                    .put("filter", clip.filter.name)
+                    .put("speed", clip.speed.toDouble()),
             )
         }
         val texts = JSONArray()
@@ -72,6 +73,7 @@ object ProjectCodec {
                 endMs = item.getLong("endMs"),
                 // Nama filter yang tidak dikenal (dari versi lain) dianggap tanpa filter.
                 filter = FilterType.entries.firstOrNull { it.name == item.optString("filter") } ?: FilterType.NONE,
+                speed = item.optDouble("speed", 1.0).toFloat().coerceIn(Timeline.MIN_SPEED, Timeline.MAX_SPEED),
             )
         }
         val valid = clips.all {

@@ -28,6 +28,8 @@ Jawab dan tulis teks antarmuka dalam bahasa Indonesia.
   Kalau bentuk `Clip` berubah, proyek versi lama harus tetap bisa dibuka.
 - `FilterEffects.kt`: efek filter untuk ekspor. `FilterPreview.kt`: padanannya untuk pratinjau
   (`ExoPlayer.setVideoEffects` tidak tampil di Poco X8 Pro Max). Ubah keduanya bersamaan.
+- Waktu klip: `startMs`/`endMs` adalah waktu video sumber, `durationMs` waktu timeline (dibagi
+  `speed`). Jangan mencampur keduanya; pakai `Clip.sourceTime()`.
 - `ExportSettings.kt`: pilihan resolusi, fps, dan bitrate.
 - `CrashLog.kt`: catatan galat di HP.
 - `Updater.kt` dan `SettingsDialog.kt`: pembaruan dari halaman Releases.

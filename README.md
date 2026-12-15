@@ -11,7 +11,7 @@ Selanjutnya pakai menu **Pengaturan > Cek pembaruan** di aplikasi.
 - [x] 2. Editor inti: timeline, potong, pisah, gabung, urungkan
 - [x] 3. Simpan proyek, catatan crash, pengaturan ekspor
 - [x] 4a. Penataan UI, teks, musik
-- [ ] 4b-1. Filter
+- [x] 4b-1. Filter
 - [ ] 4b-2. Kecepatan
 - [ ] 4b-3. Transisi dan stiker
 - [ ] 5. Keyframe, chroma key, masking, layer
