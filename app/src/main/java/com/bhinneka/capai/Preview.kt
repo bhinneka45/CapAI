@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,7 +54,16 @@ fun Preview(model: EditorViewModel) {
             LayerRenderer.render(visible, visibleStickers, size.width, size.height).asImageBitmap()
         }
     }
-    val fade = model.timeline.locate(model.positionMs)?.let { model.timeline.fadeAt(it.index, it.offsetMs) }
+    var frame by remember { mutableStateOf(0L) }
+    LaunchedEffect(model.isPlaying) {
+        while (model.isPlaying) withFrameNanos { frame = it }
+    }
+    // Saat diputar, pemudaran mengikuti pemutar di tiap frame layar; saat berhenti, mengikuti posisi timeline.
+    val fade = if (model.isPlaying) {
+        frame.let { model.liveFade() }
+    } else {
+        model.timeline.locate(model.positionMs)?.let { model.timeline.fadeAt(it.index, it.offsetMs) }
+    }
 
     fun textAt(point: Offset): TextItem? = latestVisible.lastOrNull {
         TextRenderer.bounds(it, size.width, size.height).contains(point.x, point.y)

@@ -64,15 +64,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     val exporter = Exporter(application, viewModelScope)
     val thumbnails = Thumbnails(application, viewModelScope)
     val updater = Updater(application, viewModelScope)
-    // Pergantian klip di daftar putar membuat decoder dimulai ulang, terasa seperti berhenti sebentar.
-    // Prewarming menyiapkan decoder klip berikutnya lebih dulu, dan preload mengisi buffernya.
-    val player: ExoPlayer = ExoPlayer.Builder(
-        application,
-        androidx.media3.exoplayer.DefaultRenderersFactory(application)
-            .experimentalSetEnableMediaCodecVideoRendererPrewarming(true),
-    ).build().apply {
-        preloadConfiguration = androidx.media3.exoplayer.ExoPlayer.PreloadConfiguration(PRELOAD_US)
-    }
+    val player: ExoPlayer = ExoPlayer.Builder(application).build()
     private val musicPlayer: ExoPlayer = ExoPlayer.Builder(application).build().apply {
         // Seek ke titik terdekat jauh lebih cepat pada MP3 tanpa indeks.
         setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
@@ -464,6 +456,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         seek(newPosition)
     }
 
+    /**
+     * Penutup transisi dihitung langsung dari pemutar pada setiap frame layar. Memakai [positionMs]
+     * yang diperbarui tiap 33 ms membuat pemudarannya melompat-lompat dan terasa tersendat.
+     */
+    fun liveFade(): Fade? {
+        val index = player.currentMediaItemIndex
+        val clip = timeline.clips.getOrNull(index) ?: return null
+        val offset = (player.currentPosition / clip.speed).toLong().coerceIn(0, clip.durationMs)
+        return timeline.fadeAt(index, offset)
+    }
+
     private fun syncPosition() {
         if (scrubbing || timeline.clips.isEmpty()) return
         if (player.playbackState == Player.STATE_ENDED) {
@@ -488,7 +491,6 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         const val END_TOLERANCE_MS = 50L
         const val TEXT_DURATION_MS = 3_000L
         const val STICKER_DURATION_MS = 3_000L
-        const val PRELOAD_US = 3_000_000L
         const val MUSIC_DRIFT_MS = 600L
         const val MUSIC_RESYNC_COOLDOWN_MS = 3_000L
     }
