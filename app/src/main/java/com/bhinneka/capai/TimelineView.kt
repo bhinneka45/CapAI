@@ -44,9 +44,10 @@ private val RULER = 20.dp
 private val CLIP_TOP = 24.dp
 private val CLIP_HEIGHT = 56.dp
 private val TEXT_TOP = 86.dp
-private val MUSIC_TOP = 114.dp
+private val STICKER_TOP = 114.dp
+private val MUSIC_TOP = 142.dp
 private val TRACK_HEIGHT = 24.dp
-private val TOTAL_HEIGHT = 142.dp
+private val TOTAL_HEIGHT = 170.dp
 
 private val accent = Color(0xFF7C6CFF)
 
@@ -54,6 +55,8 @@ private val accent = Color(0xFF7C6CFF)
 private sealed interface Drag {
     data class TrimClip(val index: Int, val left: Boolean, val deltaMs: Long) : Drag
     data class TrimText(val id: Long, val left: Boolean, val deltaMs: Long) : Drag
+    data class TrimSticker(val id: Long, val left: Boolean, val deltaMs: Long) : Drag
+    data class MoveSticker(val id: Long, val deltaMs: Long) : Drag
     data class MoveClip(val index: Int, val x: Float) : Drag
     data class MoveText(val id: Long, val deltaMs: Long) : Drag
 }
@@ -62,9 +65,9 @@ private sealed interface Drag {
 private fun preview(timeline: Timeline, drag: Drag?): Timeline = when (drag) {
     is Drag.TrimClip -> timeline.clips.getOrNull(drag.index)?.let {
         if (drag.left) {
-            timeline.trimClip(drag.index, it.startMs + drag.deltaMs, it.endMs)
+            timeline.trimClip(drag.index, it.startMs + (drag.deltaMs * it.speed).toLong(), it.endMs)
         } else {
-            timeline.trimClip(drag.index, it.startMs, it.endMs + drag.deltaMs)
+            timeline.trimClip(drag.index, it.startMs, it.endMs + (drag.deltaMs * it.speed).toLong())
         }
     } ?: timeline
     is Drag.TrimText -> timeline.updateText(drag.id) {
@@ -76,6 +79,18 @@ private fun preview(timeline: Timeline, drag: Drag?): Timeline = when (drag) {
         }
     }
     is Drag.MoveText -> timeline.updateText(drag.id) {
+        val start = (it.startMs + drag.deltaMs).coerceIn(0, maxOf(0, timeline.durationMs - it.durationMs))
+        it.copy(startMs = start, endMs = start + it.durationMs)
+    }
+    is Drag.TrimSticker -> timeline.updateSticker(drag.id) {
+        if (drag.left) {
+            it.copy(startMs = (it.startMs + drag.deltaMs).coerceIn(0, it.endMs - MIN_TEXT_MS))
+        } else {
+            val limit = maxOf(timeline.durationMs, it.startMs + MIN_TEXT_MS)
+            it.copy(endMs = (it.endMs + drag.deltaMs).coerceIn(it.startMs + MIN_TEXT_MS, limit))
+        }
+    }
+    is Drag.MoveSticker -> timeline.updateSticker(drag.id) {
         val start = (it.startMs + drag.deltaMs).coerceIn(0, maxOf(0, timeline.durationMs - it.durationMs))
         it.copy(startMs = start, endMs = start + it.durationMs)
     }
@@ -139,7 +154,8 @@ fun TimelineView(model: EditorViewModel, modifier: Modifier = Modifier) {
                     val x = down.position.x
                     val y = down.position.y
                     val onClips = y >= CLIP_TOP.toPx() && y < CLIP_TOP.toPx() + CLIP_HEIGHT.toPx()
-                    val onTexts = y >= TEXT_TOP.toPx() && y < MUSIC_TOP.toPx()
+                    val onTexts = y >= TEXT_TOP.toPx() && y < STICKER_TOP.toPx()
+                    val onStickers = y >= STICKER_TOP.toPx() && y < MUSIC_TOP.toPx()
                     val onMusic = y >= MUSIC_TOP.toPx()
                     val time = timeAt(x)
                     val clipIndex = if (onClips && time >= 0 && time < timeline.durationMs) {
@@ -148,6 +164,7 @@ fun TimelineView(model: EditorViewModel, modifier: Modifier = Modifier) {
                         null
                     }
                     val text = if (onTexts) timeline.texts.lastOrNull { it.isVisibleAt(time) } else null
+                    val sticker = if (onStickers) timeline.stickers.lastOrNull { it.isVisibleAt(time) } else null
 
                     // 1. Ujung klip atau teks yang sedang dipilih.
                     val reach = 18.dp.toPx()
@@ -172,6 +189,15 @@ fun TimelineView(model: EditorViewModel, modifier: Modifier = Modifier) {
                                 !onTexts || item == null -> null
                                 abs(x - xOf(item.startMs)) < reach -> { d -> Drag.TrimText(item.id, true, d) }
                                 abs(x - xOf(item.endMs)) < reach -> { d -> Drag.TrimText(item.id, false, d) }
+                                else -> null
+                            }
+                        }
+                        is Selection.Sticker -> {
+                            val item = timeline.stickers.firstOrNull { it.id == selected.id }
+                            when {
+                                !onStickers || item == null -> null
+                                abs(x - xOf(item.startMs)) < reach -> { d -> Drag.TrimSticker(item.id, true, d) }
+                                abs(x - xOf(item.endMs)) < reach -> { d -> Drag.TrimSticker(item.id, false, d) }
                                 else -> null
                             }
                         }
@@ -227,18 +253,24 @@ fun TimelineView(model: EditorViewModel, modifier: Modifier = Modifier) {
                                     if (!text.isVisibleAt(position)) model.seek(time)
                                     model.select(Selection.Text(text.id))
                                 }
+                                sticker != null -> {
+                                    if (!sticker.isVisibleAt(position)) model.seek(time)
+                                    model.select(Selection.Sticker(sticker.id))
+                                }
                                 onMusic && timeline.music != null -> model.select(Selection.Music)
                                 else -> model.select(Selection.None)
                             }
                         }
-                        "tahan" -> if (clipIndex != null || text != null) {
+                        "tahan" -> if (clipIndex != null || text != null || sticker != null) {
                             model.pause()
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             follow(down.id) { _, now ->
                                 drag = if (clipIndex != null) {
                                     Drag.MoveClip(clipIndex, now.x)
+                                } else if (text != null) {
+                                    Drag.MoveText(text.id, ((now.x - last.x) / pxPerMs()).roundToLong())
                                 } else {
-                                    Drag.MoveText(text!!.id, ((now.x - last.x) / pxPerMs()).roundToLong())
+                                    Drag.MoveSticker(sticker!!.id, ((now.x - last.x) / pxPerMs()).roundToLong())
                                 }
                             }
                             val moved = drag
@@ -300,6 +332,24 @@ fun TimelineView(model: EditorViewModel, modifier: Modifier = Modifier) {
                 drawSelection(left, width, TEXT_TOP.toPx(), TRACK_HEIGHT.toPx())
             }
         }
+        shown.stickers.forEach { sticker ->
+            val left = xOf(sticker.startMs)
+            val width = sticker.durationMs * scale
+            drawBar(left, width, STICKER_TOP.toPx(), Color(0xFF6B4FA0), sticker.shape.label)
+            if ((model.selection as? Selection.Sticker)?.id == sticker.id) {
+                drawSelection(left, width, STICKER_TOP.toPx(), TRACK_HEIGHT.toPx())
+            }
+        }
+        // Penanda transisi di sambungan klip.
+        var boundary = 0L
+        shown.clips.forEachIndexed { index, clip ->
+            boundary += clip.durationMs
+            if (clip.transition != TransitionType.NONE && index < shown.clips.lastIndex) {
+                val at = Offset(xOf(boundary), (CLIP_TOP + CLIP_HEIGHT / 2).toPx())
+                drawCircle(accent, 9.dp.toPx(), at)
+                drawCircle(Color.White, 4.dp.toPx(), at)
+            }
+        }
         shown.music?.let { music ->
             val left = xOf(0)
             val width = minOf(music.durationMs, shown.durationMs) * scale
@@ -331,6 +381,8 @@ private fun commit(model: EditorViewModel, drag: Drag?) {
         is Drag.TrimClip -> next.clips.getOrNull(drag.index)?.let { model.trimClip(drag.index, it.startMs, it.endMs) }
         is Drag.TrimText -> next.texts.firstOrNull { it.id == drag.id }?.let { model.updateText(drag.id) { _ -> it } }
         is Drag.MoveText -> next.texts.firstOrNull { it.id == drag.id }?.let { model.updateText(drag.id) { _ -> it } }
+        is Drag.TrimSticker -> next.stickers.firstOrNull { it.id == drag.id }?.let { model.updateSticker(drag.id) { _ -> it } }
+        is Drag.MoveSticker -> next.stickers.firstOrNull { it.id == drag.id }?.let { model.updateSticker(drag.id) { _ -> it } }
         is Drag.MoveClip, null -> Unit
     }
 }
@@ -372,7 +424,7 @@ private fun DrawScope.drawClip(
         drawRect(Color(0xFF2A2D36), Offset(left, top), Size(width, height), alpha)
         var x = left + (maxOf(0f, -left) / height).toInt() * height
         while (x < left + width && x < size.width) {
-            val sourceMs = clip.startMs + ((x - left) / scale).toLong()
+            val sourceMs = clip.sourceTime(((x - left) / scale).toLong())
             thumbnails.get(clip.uri, sourceMs / 1000)?.let { image ->
                 val side = minOf(image.width, image.height)
                 drawImage(

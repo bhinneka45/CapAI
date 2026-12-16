@@ -10,11 +10,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -37,20 +40,39 @@ fun Preview(model: EditorViewModel) {
     val first = model.timeline.clips.firstOrNull() ?: return
     var size by remember { mutableStateOf(IntSize.Zero) }
     var dragged by remember { mutableStateOf<TextItem?>(null) }
+    var draggedSticker by remember { mutableStateOf<StickerItem?>(null) }
     val visible = model.timeline.texts
         .filter { it.isVisibleAt(model.positionMs) }
         .map { if (it.id == dragged?.id) dragged!! else it }
+    val visibleStickers = model.timeline.stickers
+        .filter { it.isVisibleAt(model.positionMs) }
+        .map { if (it.id == draggedSticker?.id) draggedSticker!! else it }
     val latestVisible by rememberUpdatedState(visible)
-    val layer = remember(visible, size) {
-        if (visible.isEmpty() || size == IntSize.Zero) {
+    val latestStickers by rememberUpdatedState(visibleStickers)
+    val layer = remember(visible, visibleStickers, size) {
+        if ((visible.isEmpty() && visibleStickers.isEmpty()) || size == IntSize.Zero) {
             null
         } else {
-            TextRenderer.render(visible, size.width, size.height).asImageBitmap()
+            LayerRenderer.render(visible, visibleStickers, size.width, size.height).asImageBitmap()
         }
+    }
+    var frame by remember { mutableStateOf(0L) }
+    LaunchedEffect(model.isPlaying) {
+        while (model.isPlaying) withFrameNanos { frame = it }
+    }
+    // Saat diputar, pemudaran mengikuti pemutar di tiap frame layar; saat berhenti, mengikuti posisi timeline.
+    val fade = if (model.isPlaying) {
+        frame.let { model.liveFade() }
+    } else {
+        model.timeline.locate(model.positionMs)?.let { model.timeline.fadeAt(it.index, it.offsetMs) }
     }
 
     fun textAt(point: Offset): TextItem? = latestVisible.lastOrNull {
         TextRenderer.bounds(it, size.width, size.height).contains(point.x, point.y)
+    }
+
+    fun stickerAt(point: Offset): StickerItem? = latestStickers.lastOrNull {
+        StickerRenderer.bounds(it, size.width, size.height).contains(point.x, point.y)
     }
 
     Box(Modifier.aspectRatio(first.width.toFloat() / first.height).onSizeChanged { size = it }) {
@@ -80,10 +102,14 @@ fun Preview(model: EditorViewModel) {
                 .fillMaxSize()
                 .pointerInput(Unit) {
                     detectTapGestures { point ->
-                        val hit = textAt(point)
-                        if (hit != null) {
+                        val hitText = textAt(point)
+                        val hitSticker = stickerAt(point)
+                        if (hitText != null) {
                             model.pause()
-                            model.select(Selection.Text(hit.id))
+                            model.select(Selection.Text(hitText.id))
+                        } else if (hitSticker != null) {
+                            model.pause()
+                            model.select(Selection.Sticker(hitSticker.id))
                         } else {
                             model.togglePlay()
                         }
@@ -96,31 +122,51 @@ fun Preview(model: EditorViewModel) {
                                 model.pause()
                                 model.select(Selection.Text(it.id))
                             }
+                            draggedSticker = if (dragged != null) {
+                                null
+                            } else {
+                                stickerAt(point)?.also {
+                                    model.pause()
+                                    model.select(Selection.Sticker(it.id))
+                                }
+                            }
                         },
                         onDragEnd = {
                             dragged?.let { moved -> model.updateText(moved.id) { it.copy(x = moved.x, y = moved.y) } }
+                            draggedSticker?.let { moved -> model.updateSticker(moved.id) { it.copy(x = moved.x, y = moved.y) } }
                             dragged = null
+                            draggedSticker = null
                         },
-                        onDragCancel = { dragged = null },
+                        onDragCancel = {
+                            dragged = null
+                            draggedSticker = null
+                        },
                     ) { change, amount ->
+                        val dx = amount.x / size.width
+                        val dy = amount.y / size.height
                         dragged?.let {
                             change.consume()
-                            dragged = it.copy(
-                                x = (it.x + amount.x / size.width).coerceIn(0f, 1f),
-                                y = (it.y + amount.y / size.height).coerceIn(0f, 1f),
-                            )
+                            dragged = it.copy(x = (it.x + dx).coerceIn(0f, 1f), y = (it.y + dy).coerceIn(0f, 1f))
+                        }
+                        draggedSticker?.let {
+                            change.consume()
+                            draggedSticker = it.copy(x = (it.x + dx).coerceIn(0f, 1f), y = (it.y + dy).coerceIn(0f, 1f))
                         }
                     }
                 },
         ) {
             layer?.let { drawImage(it) }
-            val selected = (model.selection as? Selection.Text)?.id
-            visible.firstOrNull { it.id == selected }?.let {
-                val box = TextRenderer.bounds(it, size.width, size.height)
+            // Seperti di hasil ekspor, penutup transisi menutupi teks dan stiker.
+            fade?.let { drawRect(Color(it.color), alpha = it.alpha) }
+            val selectedText = (model.selection as? Selection.Text)?.id
+            val selectedSticker = (model.selection as? Selection.Sticker)?.id
+            val box = visible.firstOrNull { it.id == selectedText }?.let { TextRenderer.bounds(it, size.width, size.height) }
+                ?: visibleStickers.firstOrNull { it.id == selectedSticker }?.let { StickerRenderer.bounds(it, size.width, size.height) }
+            box?.let {
                 drawRect(
                     Color.White,
-                    Offset(box.left, box.top),
-                    Size(box.width(), box.height()),
+                    Offset(it.left, it.top),
+                    Size(it.width(), it.height()),
                     style = Stroke(1.dp.toPx()),
                 )
             }

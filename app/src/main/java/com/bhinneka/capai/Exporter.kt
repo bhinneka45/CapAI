@@ -15,6 +15,7 @@ import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
+import androidx.media3.effect.TextureOverlay
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
@@ -130,6 +131,8 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
         return buildList {
             if (task.settings.allowsCopy(task.timeline)) add(Attempt(Composition.HDR_MODE_KEEP_HDR, null))
             add(Attempt(mode, MimeTypes.VIDEO_H264))
+            // Galat "Invalid Nal units" muncul acak pada proyek yang sama, jadi H.264 diulang sekali sebelum pindah codec.
+            add(Attempt(mode, MimeTypes.VIDEO_H264))
             if (hdr) {
                 add(Attempt(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC, MimeTypes.VIDEO_H264))
             }
@@ -158,16 +161,27 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
             val videoEffects = buildList<Effect> {
                 if (!encode) return@buildList
                 val limit = task.settings.fps.limit
-                if (limit != null && clip.fps > limit) add(FrameLimitEffect(limit))
+                // Setelah dipercepat, frame datang lebih rapat dari fps asli.
+                if (limit != null && clip.fps * clip.speed > limit) add(FrameLimitEffect(limit))
                 addAll(clip.filter.effects())
                 add(Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT))
                 val start = timeline.startOf(index)
-                val texts = timeline.texts.filter { it.startMs < start + clip.durationMs && it.endMs > start }
-                if (texts.isNotEmpty()) add(OverlayEffect(listOf(TimelineTextOverlay(start, texts, width, height))))
+                val end = start + clip.durationMs
+                val texts = timeline.texts.filter { it.startMs < end && it.endMs > start }
+                val stickers = timeline.stickers.filter { it.startMs < end && it.endMs > start }
+                val hasFade = (clip.transition != TransitionType.NONE && index < task.clips.lastIndex) ||
+                    (index > 0 && task.clips[index - 1].transition != TransitionType.NONE)
+                // Penutup transisi paling akhir supaya menutupi teks dan stiker juga.
+                val layers = buildList<TextureOverlay> {
+                    if (texts.isNotEmpty() || stickers.isNotEmpty()) add(TimelineTextOverlay(start, texts, stickers, width, height))
+                    if (hasFade) add(FadeOverlay(timeline, index, width, height))
+                }
+                if (layers.isNotEmpty()) add(OverlayEffect(layers))
             }
             val audioEffects = if (mixing) listOf(volume(timeline.videoVolume)) else emptyList()
             EditedMediaItem.Builder(media.build())
                 .setEffects(Effects(audioEffects, videoEffects))
+                .apply { if (encode && clip.speed != 1f) setSpeed(ConstantSpeed(clip.speed)) }
                 .build()
         }
         val sequences = mutableListOf(EditedMediaItemSequence.withAudioAndVideoFrom(items))
@@ -208,7 +222,7 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
             if (index + 1 < attempts.size) {
                 startAttempt(task, index + 1)
             } else {
-                fail("Ekspor gagal.\n" + task.errors.distinct().joinToString("\n"))
+                fail("Ekspor gagal setelah ${attempts.size} percobaan.\n" + task.errors.distinct().joinToString("\n"))
             }
         }
 

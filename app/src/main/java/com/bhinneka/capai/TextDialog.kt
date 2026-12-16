@@ -28,7 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-private val colors = listOf(0xFFFFFFFF, 0xFF000000, 0xFFFFD84D, 0xFFFF5A5F, 0xFF4DD6A8, 0xFF7C6CFF)
+internal val overlayColors = listOf(0xFFFFFFFF, 0xFF000000, 0xFFFFD84D, 0xFFFF5A5F, 0xFF4DD6A8, 0xFF7C6CFF)
 
 @Composable
 fun TextDialog(existing: TextItem?, close: () -> Unit, apply: (String, Int, Float) -> Unit) {
@@ -47,7 +47,7 @@ fun TextDialog(existing: TextItem?, close: () -> Unit, apply: (String, Int, Floa
                     maxLines = 4,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    colors.forEach { option ->
+                    overlayColors.forEach { option ->
                         val selected = color == option.toInt()
                         Box(
                             Modifier

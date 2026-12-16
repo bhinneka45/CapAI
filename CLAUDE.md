@@ -28,6 +28,10 @@ Jawab dan tulis teks antarmuka dalam bahasa Indonesia.
   Kalau bentuk `Clip` berubah, proyek versi lama harus tetap bisa dibuka.
 - `FilterEffects.kt`: efek filter untuk ekspor. `FilterPreview.kt`: padanannya untuk pratinjau
   (`ExoPlayer.setVideoEffects` tidak tampil di Poco X8 Pro Max). Ubah keduanya bersamaan.
+- Waktu klip: `startMs`/`endMs` adalah waktu video sumber, `durationMs` waktu timeline (dibagi
+  `speed`). Jangan mencampur keduanya; pakai `Clip.sourceTime()`.
+- `Stickers.kt`: bentuk stiker (buatan sendiri) dan `LayerRenderer` (stiker lalu teks).
+  `FadeOverlay.kt`: penutup layar transisi saat ekspor; pratinjau memakai `Timeline.fadeAt` yang sama.
 - `ExportSettings.kt`: pilihan resolusi, fps, dan bitrate.
 - `CrashLog.kt`: catatan galat di HP.
 - `Updater.kt` dan `SettingsDialog.kt`: pembaruan dari halaman Releases.
@@ -57,6 +61,11 @@ Jawab dan tulis teks antarmuka dalam bahasa Indonesia.
 - Jangan pakai `FrameDropEffect` bawaan (androidx/media#3534); pakai `FrameLimitEffect`.
 - "Asli" hanya disalin tanpa encode kalau satu klip utuh tanpa teks, musik, dan ubahan volume.
 - Belum diuji khusus: gabungan klip HDR dengan SDR, dan klip beda rasio.
+
+- Pratinjau memutar klip sebagai daftar putar ExoPlayer. Di sambungan klip masih ada bunyi "tuk" kecil
+  pada audio asli; sudah dicoba buffer audio dan prewarming decoder, belum hilang sepenuhnya. Pemutar
+  `CompositionPlayer` (branch `tahap-4b4`) dicoba dan dibatalkan: butuh `setDurationUs` pada tiap
+  `EditedMediaItem` dan hanya menerima `Surface`, bukan `TextureView`. Belum diuji sampai tuntas di HP.
 
 ## Checklist 6 lapis
 1. Rules file: file ini. Perbarui kalau aturan atau struktur berubah.

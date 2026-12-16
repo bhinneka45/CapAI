@@ -67,6 +67,79 @@ class ProjectTest {
     }
 
     @Test
+    fun kecepatanMengubahDurasiDanPosisiSumber() {
+        val cepat = clip.copy(speed = 2f)
+        assertEquals(5_000, cepat.durationMs)
+        assertEquals(20_000, clip.copy(endMs = 10_000, speed = 0.5f).durationMs)
+        assertEquals(4_000, cepat.sourceTime(2_000))
+        // Pisah di detik ke-2 timeline = detik ke-4 sumber.
+        val hasil = Timeline(listOf(cepat)).split(2_000, 9)
+        assertEquals(4_000, hasil.clips[0].endMs)
+        assertEquals(2_000, hasil.clips[0].durationMs)
+        assertEquals(3_000, hasil.clips[1].durationMs)
+        assertEquals(2f, hasil.clips[1].speed)
+    }
+
+    @Test
+    fun ubahKecepatanMerapikanTeks() {
+        val awal = Timeline(listOf(clip), listOf(TextItem(1, "a", 6_000, 9_000), TextItem(2, "b", 1_000, 8_000)))
+        val hasil = awal.setSpeed(0, 2f)
+        assertEquals(5_000, hasil.durationMs)
+        assertEquals(listOf(2L), hasil.texts.map { it.id })
+        assertEquals(5_000, hasil.texts[0].endMs)
+        assertEquals(awal, awal.setSpeed(0, 1f))
+        assertEquals(Timeline.MAX_SPEED, awal.setSpeed(0, 99f).clips[0].speed)
+    }
+
+    @Test
+    fun kecepatanTersimpanDanMematikanSalinan() {
+        val cepat = Timeline(listOf(clip.copy(speed = 1.5f)))
+        assertEquals(cepat, ProjectCodec.decode(ProjectCodec.encode(cepat)))
+        assertFalse(ExportSettings(quality = ExportQuality.ORIGINAL).allowsCopy(cepat))
+    }
+
+    private val dua = Timeline(listOf(clip.copy(id = 1, endMs = 4_000), clip.copy(id = 2, endMs = 4_000)))
+
+    @Test
+    fun transisiHanyaDiSambunganDanMemudar() {
+        val dengan = dua.setTransition(0, TransitionType.FADE_BLACK)
+        assertEquals(dua, dua.setTransition(1, TransitionType.FADE_BLACK))
+        assertEquals(500, dengan.transitionLengthMs(0))
+        assertNull(dengan.fadeAt(0, 3_000))
+        assertEquals(0.5f, dengan.fadeAt(0, 3_750)!!.alpha, 0.001f)
+        assertEquals(1f, dengan.fadeAt(0, 4_000)!!.alpha, 0.001f)
+        assertEquals(0.5f, dengan.fadeAt(1, 250)!!.alpha, 0.001f)
+        assertNull(dengan.fadeAt(1, 600))
+        assertNull(dua.fadeAt(0, 3_900))
+    }
+
+    @Test
+    fun transisiDibatasiSeparuhKlipPendek() {
+        val pendek = Timeline(listOf(clip.copy(id = 1, endMs = 600), clip.copy(id = 2, endMs = 4_000)))
+            .setTransition(0, TransitionType.FADE_WHITE)
+        assertEquals(300, pendek.transitionLengthMs(0))
+    }
+
+    @Test
+    fun stikerDanTransisiTersimpan() {
+        val lengkap = dua.setTransition(0, TransitionType.FADE_WHITE).copy(
+            stickers = listOf(StickerItem(5, StickerShape.HEART, 100, 2_000, 0.3f, 0.6f, 0.25f, -16711936)),
+        )
+        assertEquals(lengkap, ProjectCodec.decode(ProjectCodec.encode(lengkap)))
+        val asing = ProjectCodec.encode(lengkap).replace("HEART", "TIDAK_ADA")
+        assertTrue(ProjectCodec.decode(asing)!!.stickers.isEmpty())
+        assertFalse(ExportSettings(quality = ExportQuality.ORIGINAL).allowsCopy(lengkap.copy(clips = listOf(clip))))
+    }
+
+    @Test
+    fun stikerIkutDirapikanSaatKecepatanBerubah() {
+        val awal = Timeline(listOf(clip), stickers = listOf(StickerItem(1, StickerShape.STAR, 6_000, 9_000)))
+        assertTrue(awal.setSpeed(0, 2f).stickers.isEmpty())
+        assertEquals(1, awal.updateSticker(1) { it.copy(x = 0.1f) }.stickers.size)
+        assertTrue(awal.removeSticker(1).stickers.isEmpty())
+    }
+
+    @Test
     fun proyekVersiLamaTetapBisaDibuka() {
         val lama = "{\"version\":1,\"clips\":[{\"id\":1,\"uri\":\"u\",\"sourceDurationMs\":900," +
             "\"width\":10,\"height\":20,\"startMs\":0,\"endMs\":900}]}"

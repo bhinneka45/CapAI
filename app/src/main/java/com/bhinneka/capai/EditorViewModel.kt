@@ -34,6 +34,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         data object None : Selection
         data class ClipItem(val id: Long) : Selection
         data class Text(val id: Long) : Selection
+        data class Sticker(val id: Long) : Selection
         data object Music : Selection
     }
 
@@ -63,7 +64,30 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     val exporter = Exporter(application, viewModelScope)
     val thumbnails = Thumbnails(application, viewModelScope)
     val updater = Updater(application, viewModelScope)
-    val player: ExoPlayer = ExoPlayer.Builder(application).build()
+    // Pergantian klip di daftar putar membuat pemutar sesaat menunggu (buffering) sampai decoder klip berikutnya siap.
+    // Prewarming menyiapkan decoder klip berikutnya lebih dulu, dan preload mengisi buffernya.
+    val player: ExoPlayer = ExoPlayer.Builder(
+        application,
+        object : androidx.media3.exoplayer.DefaultRenderersFactory(application) {
+            // Buffer audio lebih panjang supaya jeda kecil di sambungan klip tidak terdengar sebagai suara putus.
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): androidx.media3.exoplayer.audio.AudioSink =
+                androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioTrackBufferSizeProvider(
+                        androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider.Builder()
+                            .setMinPcmBufferDurationUs(AUDIO_BUFFER_US.toInt())
+                            .build(),
+                    )
+                    .build()
+        }.experimentalSetEnableMediaCodecVideoRendererPrewarming(true),
+    ).build().apply {
+        preloadConfiguration = androidx.media3.exoplayer.ExoPlayer.PreloadConfiguration(PRELOAD_US)
+    }
     private val musicPlayer: ExoPlayer = ExoPlayer.Builder(application).build().apply {
         // Seek ke titik terdekat jauh lebih cepat pada MP3 tanpa indeks.
         setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
@@ -86,10 +110,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         restoring = restoreProject()
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
-                isPlaying = playing
+                refreshPlaying()
                 if (!playing) syncPosition()
                 syncMusic()
             }
+
+            override fun onPlaybackStateChanged(playbackState: Int) = refreshPlaying()
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = refreshPlaying()
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = applyPreviewFilter()
 
@@ -118,7 +146,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val loaded = withContext(Dispatchers.IO) { store.load() }
         message = loaded.problem
         if (loaded.timeline.clips.isEmpty()) return@launch
-        val ids = loaded.timeline.clips.map { it.id } + loaded.timeline.texts.map { it.id }
+        val ids = loaded.timeline.clips.map { it.id } + loaded.timeline.texts.map { it.id } +
+            loaded.timeline.stickers.map { it.id }
         nextId = ids.max() + 1
         // Tidak disimpan ulang: klip yang hilang sementara tetap ada di berkas sampai ada editan baru.
         history = History(loaded.timeline)
@@ -238,6 +267,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val next = when (val current = selection) {
             is Selection.ClipItem -> timeline.delete(timeline.clips.indexOfFirst { it.id == current.id })
             is Selection.Text -> timeline.removeText(current.id)
+            is Selection.Sticker -> timeline.removeSticker(current.id)
             Selection.Music -> timeline.copy(music = null)
             Selection.None -> return
         }
@@ -280,7 +310,33 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Warna pratinjau mengikuti klip yang tampil; ekspor memakai efek Media3 sendiri. */
     private fun applyPreviewFilter() {
-        previewFilter = timeline.clips.getOrNull(player.currentMediaItemIndex)?.filter ?: FilterType.NONE
+        val clip = timeline.clips.getOrNull(player.currentMediaItemIndex)
+        previewFilter = clip?.filter ?: FilterType.NONE
+        val speed = clip?.speed ?: 1f
+        if (player.playbackParameters.speed != speed) player.setPlaybackSpeed(speed)
+    }
+
+    fun addSticker(shape: StickerShape, color: Int, size: Float) {
+        if (timeline.clips.isEmpty()) return
+        val total = timeline.durationMs
+        val start = positionMs.coerceAtMost((total - STICKER_DURATION_MS).coerceAtLeast(0))
+        val sticker = StickerItem(nextId++, shape, start, minOf(start + STICKER_DURATION_MS, total), color = color, size = size)
+        apply(timeline.copy(stickers = timeline.stickers + sticker), start)
+        selection = Selection.Sticker(sticker.id)
+    }
+
+    fun updateSticker(id: Long, edit: (StickerItem) -> StickerItem) = apply(timeline.updateSticker(id, edit), positionMs)
+
+    fun setTransition(type: TransitionType) {
+        val current = selection as? Selection.ClipItem ?: return
+        val index = timeline.clips.indexOfFirst { it.id == current.id }
+        apply(timeline.setTransition(index, type), positionMs)
+    }
+
+    fun setSpeed(speed: Float) {
+        val current = selection as? Selection.ClipItem ?: return
+        val index = timeline.clips.indexOfFirst { it.id == current.id }
+        apply(timeline.setSpeed(index, speed), positionMs)
     }
 
     fun setVideoVolume(volume: Float) = apply(timeline.copy(videoVolume = volume), positionMs)
@@ -295,7 +351,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun redo() = restore(history.redo())
 
     fun togglePlay() {
-        if (player.isPlaying) {
+        if (isPlaying) {
             pause()
         } else if (timeline.clips.isNotEmpty() && !exporter.isBusy) {
             if (positionMs >= timeline.durationMs - END_TOLERANCE_MS) seek(0)
@@ -321,7 +377,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun seek(target: Long) {
         positionMs = target.coerceIn(0, timeline.durationMs)
         val cursor = timeline.locate(positionMs) ?: return
-        player.seekTo(cursor.index, cursor.offsetMs)
+        // Posisi pemutar dihitung di video sumber, jadi dikali kecepatan klip.
+        player.seekTo(cursor.index, (cursor.offsetMs * timeline.clips[cursor.index].speed).toLong())
+        applyPreviewFilter()
     }
 
     private fun edit(next: Timeline, newPosition: Long) {
@@ -382,7 +440,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
      */
     private fun syncMusic() {
         val music = timeline.music
-        if (music == null || !player.isPlaying || positionMs >= music.durationMs) {
+        if (music == null || !isPlaying || positionMs >= music.durationMs) {
             musicPlayer.pause()
             musicActive = false
             return
@@ -425,6 +483,25 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         seek(newPosition)
     }
 
+    /**
+     * Penutup transisi dihitung langsung dari pemutar pada setiap frame layar. Memakai [positionMs]
+     * yang diperbarui tiap 33 ms membuat pemudarannya melompat-lompat dan terasa tersendat.
+     */
+    fun liveFade(): Fade? {
+        val index = player.currentMediaItemIndex
+        val clip = timeline.clips.getOrNull(index) ?: return null
+        val offset = (player.currentPosition / clip.speed).toLong().coerceIn(0, clip.durationMs)
+        return timeline.fadeAt(index, offset)
+    }
+
+    /**
+     * Tombol dan musik mengikuti niat memutar, bukan status sesaat pemutar. Di sambungan klip pemutar
+     * menunggu sebentar; kalau itu dianggap berhenti, tombol berkedip dan musik ikut terputus.
+     */
+    private fun refreshPlaying() {
+        isPlaying = player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
+    }
+
     private fun syncPosition() {
         if (scrubbing || timeline.clips.isEmpty()) return
         if (player.playbackState == Player.STATE_ENDED) {
@@ -433,7 +510,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
         val index = player.currentMediaItemIndex
         if (index in timeline.clips.indices) {
-            val offset = player.currentPosition.coerceIn(0, timeline.clips[index].durationMs)
+            val clip = timeline.clips[index]
+            val offset = (player.currentPosition / clip.speed).toLong().coerceIn(0, clip.durationMs)
             positionMs = timeline.startOf(index) + offset
         }
     }
@@ -447,6 +525,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private companion object {
         const val END_TOLERANCE_MS = 50L
         const val TEXT_DURATION_MS = 3_000L
+        const val STICKER_DURATION_MS = 3_000L
+        const val PRELOAD_US = 3_000_000L
+        const val AUDIO_BUFFER_US = 1_000_000L
         const val MUSIC_DRIFT_MS = 600L
         const val MUSIC_RESYNC_COOLDOWN_MS = 3_000L
     }
