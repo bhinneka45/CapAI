@@ -229,7 +229,7 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
     }
 
     private fun overlaySequence(overlays: List<OverlayClip>): EditedMediaItemSequence {
-        val builder = EditedMediaItemSequence.Builder(C.TRACK_TYPE_VIDEO)
+        val builder = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_VIDEO))
         var cursor = 0L
         overlays.forEach { item ->
             if (item.startMs > cursor) builder.addGap((item.startMs - cursor) * 1000)
