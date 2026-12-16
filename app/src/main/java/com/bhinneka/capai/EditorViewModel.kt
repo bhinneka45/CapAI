@@ -64,7 +64,15 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     val exporter = Exporter(application, viewModelScope)
     val thumbnails = Thumbnails(application, viewModelScope)
     val updater = Updater(application, viewModelScope)
-    val player: ExoPlayer = ExoPlayer.Builder(application).build()
+    // Pergantian klip di daftar putar membuat decoder dimulai ulang, terasa seperti berhenti sebentar.
+    // Prewarming menyiapkan decoder klip berikutnya lebih dulu, dan preload mengisi buffernya.
+    val player: ExoPlayer = ExoPlayer.Builder(
+        application,
+        androidx.media3.exoplayer.DefaultRenderersFactory(application)
+            .experimentalSetEnableMediaCodecVideoRendererPrewarming(true),
+    ).build().apply {
+        preloadConfiguration = androidx.media3.exoplayer.ExoPlayer.PreloadConfiguration(PRELOAD_US)
+    }
     private val musicPlayer: ExoPlayer = ExoPlayer.Builder(application).build().apply {
         // Seek ke titik terdekat jauh lebih cepat pada MP3 tanpa indeks.
         setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
@@ -480,6 +488,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         const val END_TOLERANCE_MS = 50L
         const val TEXT_DURATION_MS = 3_000L
         const val STICKER_DURATION_MS = 3_000L
+        const val PRELOAD_US = 3_000_000L
         const val MUSIC_DRIFT_MS = 600L
         const val MUSIC_RESYNC_COOLDOWN_MS = 3_000L
     }
