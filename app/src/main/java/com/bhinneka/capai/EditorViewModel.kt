@@ -18,6 +18,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.transformer.CompositionPlayer
 import java.io.IOException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
@@ -64,30 +65,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     val exporter = Exporter(application, viewModelScope)
     val thumbnails = Thumbnails(application, viewModelScope)
     val updater = Updater(application, viewModelScope)
-    // Pergantian klip di daftar putar membuat pemutar sesaat menunggu (buffering) sampai decoder klip berikutnya siap.
-    // Prewarming menyiapkan decoder klip berikutnya lebih dulu, dan preload mengisi buffernya.
-    val player: ExoPlayer = ExoPlayer.Builder(
-        application,
-        object : androidx.media3.exoplayer.DefaultRenderersFactory(application) {
-            // Buffer audio lebih panjang supaya jeda kecil di sambungan klip tidak terdengar sebagai suara putus.
-            override fun buildAudioSink(
-                context: Context,
-                enableFloatOutput: Boolean,
-                enableAudioTrackPlaybackParams: Boolean,
-            ): androidx.media3.exoplayer.audio.AudioSink =
-                androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(enableFloatOutput)
-                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioTrackBufferSizeProvider(
-                        androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider.Builder()
-                            .setMinPcmBufferDurationUs(AUDIO_BUFFER_US.toInt())
-                            .build(),
-                    )
-                    .build()
-        }.experimentalSetEnableMediaCodecVideoRendererPrewarming(true),
-    ).build().apply {
-        preloadConfiguration = androidx.media3.exoplayer.ExoPlayer.PreloadConfiguration(PRELOAD_US)
-    }
+    // Pratinjau memutar komposisi yang sama bentuknya dengan ekspor, jadi satu aliran tanpa jeda di sambungan klip.
+    val player: CompositionPlayer = CompositionPlayer.Builder(application).build()
     private val musicPlayer: ExoPlayer = ExoPlayer.Builder(application).build().apply {
         // Seek ke titik terdekat jauh lebih cepat pada MP3 tanpa indeks.
         setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
@@ -118,8 +97,6 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             override fun onPlaybackStateChanged(playbackState: Int) = refreshPlaying()
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = refreshPlaying()
-
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = applyPreviewFilter()
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) {
@@ -310,10 +287,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Warna pratinjau mengikuti klip yang tampil; ekspor memakai efek Media3 sendiri. */
     private fun applyPreviewFilter() {
-        val clip = timeline.clips.getOrNull(player.currentMediaItemIndex)
+        val clip = timeline.locate(positionMs)?.let { timeline.clips[it.index] }
         previewFilter = clip?.filter ?: FilterType.NONE
-        val speed = clip?.speed ?: 1f
-        if (player.playbackParameters.speed != speed) player.setPlaybackSpeed(speed)
     }
 
     fun addSticker(shape: StickerShape, color: Int, size: Float) {
@@ -364,21 +339,18 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun startScrub() {
         scrubbing = true
         pause()
-        player.setScrubbingModeEnabled(true)
     }
 
     fun endScrub() {
         if (!scrubbing) return
         scrubbing = false
-        player.setScrubbingModeEnabled(false)
         seek(positionMs)
     }
 
     fun seek(target: Long) {
         positionMs = target.coerceIn(0, timeline.durationMs)
-        val cursor = timeline.locate(positionMs) ?: return
-        // Posisi pemutar dihitung di video sumber, jadi dikali kecepatan klip.
-        player.seekTo(cursor.index, (cursor.offsetMs * timeline.clips[cursor.index].speed).toLong())
+        if (timeline.clips.isEmpty()) return
+        player.seekTo(positionMs)
         applyPreviewFilter()
     }
 
@@ -466,19 +438,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         player.pause()
         player.volume = timeline.videoVolume
         applyPreviewFilter()
-        player.setMediaItems(
-            timeline.clips.map { clip ->
-                MediaItem.Builder()
-                    .setUri(clip.uri)
-                    .setClippingConfiguration(
-                        MediaItem.ClippingConfiguration.Builder()
-                            .setStartPositionMs(clip.startMs)
-                            .setEndPositionMs(clip.endMs)
-                            .build(),
-                    )
-                    .build()
-            },
-        )
+        if (timeline.clips.isEmpty()) return
+        val (width, height) = PreviewComposition.size(timeline)
+        videoRatio = width.toFloat() / height
+        player.setComposition(PreviewComposition.build(timeline))
         player.prepare()
         seek(newPosition)
     }
@@ -488,10 +451,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
      * yang diperbarui tiap 33 ms membuat pemudarannya melompat-lompat dan terasa tersendat.
      */
     fun liveFade(): Fade? {
-        val index = player.currentMediaItemIndex
-        val clip = timeline.clips.getOrNull(index) ?: return null
-        val offset = (player.currentPosition / clip.speed).toLong().coerceIn(0, clip.durationMs)
-        return timeline.fadeAt(index, offset)
+        val cursor = timeline.locate(player.currentPosition.coerceIn(0, timeline.durationMs)) ?: return null
+        return timeline.fadeAt(cursor.index, cursor.offsetMs)
     }
 
     /**
@@ -508,12 +469,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             positionMs = timeline.durationMs
             return
         }
-        val index = player.currentMediaItemIndex
-        if (index in timeline.clips.indices) {
-            val clip = timeline.clips[index]
-            val offset = (player.currentPosition / clip.speed).toLong().coerceIn(0, clip.durationMs)
-            positionMs = timeline.startOf(index) + offset
-        }
+        positionMs = player.currentPosition.coerceIn(0, timeline.durationMs)
     }
 
     override fun onCleared() {
@@ -526,8 +482,6 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         const val END_TOLERANCE_MS = 50L
         const val TEXT_DURATION_MS = 3_000L
         const val STICKER_DURATION_MS = 3_000L
-        const val PRELOAD_US = 3_000_000L
-        const val AUDIO_BUFFER_US = 1_000_000L
         const val MUSIC_DRIFT_MS = 600L
         const val MUSIC_RESYNC_COOLDOWN_MS = 3_000L
     }
