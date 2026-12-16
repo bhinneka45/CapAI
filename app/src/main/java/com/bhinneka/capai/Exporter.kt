@@ -27,6 +27,7 @@ import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.InAppMp4Muxer
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
@@ -79,7 +80,7 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
     }
 
     /** [videoMimeType] null berarti disalin tanpa encode. */
-    private data class Attempt(val hdrMode: Int, val videoMimeType: String?)
+    private data class Attempt(val hdrMode: Int, val videoMimeType: String?, val inAppMuxer: Boolean = false)
 
     fun reset() {
         if (!isBusy) state = ExportState.Idle
@@ -136,12 +137,13 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
         return buildList {
             if (task.settings.allowsCopy(task.timeline)) add(Attempt(Composition.HDR_MODE_KEEP_HDR, null))
             add(Attempt(mode, MimeTypes.VIDEO_H264))
-            // Galat "Invalid Nal units" muncul acak pada proyek yang sama, jadi H.264 diulang sekali sebelum pindah codec.
-            add(Attempt(mode, MimeTypes.VIDEO_H264))
+            // Galat "Invalid Nal units" muncul acak, dan ikut gagal di HEVC, jadi dugaannya ada di muxer bawaan
+            // Android. Percobaan kedua memakai muxer MP4 milik Media3.
+            add(Attempt(mode, MimeTypes.VIDEO_H264, inAppMuxer = true))
             if (hdr) {
                 add(Attempt(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_MEDIACODEC, MimeTypes.VIDEO_H264))
             }
-            add(Attempt(mode, MimeTypes.VIDEO_H265))
+            add(Attempt(mode, MimeTypes.VIDEO_H265, inAppMuxer = true))
         }
     }
 
@@ -307,6 +309,7 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
                     onAttemptFailed("${exportException.errorCodeName} $cause".trim())
                 }
             })
+        if (attempt.inAppMuxer) builder.setMuxerFactory(InAppMp4Muxer.Factory())
         if (attempt.videoMimeType != null) {
             builder.setVideoMimeType(attempt.videoMimeType)
             task.settings.videoBitrate(task.clips)?.let { bitrate ->
