@@ -36,6 +36,8 @@ object PreviewComposition {
                 )
                 .build()
             EditedMediaItem.Builder(media)
+                // CompositionPlayer menghitung durasi dari sini; tanpa ini setComposition gagal.
+                .setDurationUs(clip.sourceDurationMs * 1000)
                 .setEffects(
                     Effects(
                         emptyList(),

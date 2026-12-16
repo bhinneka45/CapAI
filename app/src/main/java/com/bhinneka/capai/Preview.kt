@@ -1,5 +1,7 @@
 package com.bhinneka.capai
 
+import android.graphics.SurfaceTexture
+import android.view.Surface
 import android.view.TextureView
 import android.view.View
 import androidx.annotation.OptIn
@@ -29,6 +31,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import com.bhinneka.capai.EditorViewModel.Selection
@@ -81,7 +84,31 @@ fun Preview(model: EditorViewModel) {
             factory = { context ->
                 AspectRatioFrameLayout(context).apply {
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    addView(TextureView(context).also { model.player.setVideoTextureView(it) })
+                    addView(
+                        TextureView(context).apply {
+                            // CompositionPlayer tidak menerima TextureView langsung, hanya Surface.
+                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                private var surface: Surface? = null
+
+                                override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+                                    surface = Surface(texture).also { model.player.setVideoSurface(it, Size(width, height)) }
+                                }
+
+                                override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) {
+                                    surface?.let { model.player.setVideoSurface(it, Size(width, height)) }
+                                }
+
+                                override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
+                                    model.player.clearVideoSurface()
+                                    surface?.release()
+                                    surface = null
+                                    return true
+                                }
+
+                                override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
+                            }
+                        },
+                    )
                 }
             },
             update = { frame ->
@@ -93,7 +120,7 @@ fun Preview(model: EditorViewModel) {
                 )
             },
             onRelease = { frame ->
-                model.player.clearVideoTextureView(frame.getChildAt(0) as TextureView)
+                model.player.clearVideoSurface()
             },
             modifier = Modifier.fillMaxSize(),
         )
