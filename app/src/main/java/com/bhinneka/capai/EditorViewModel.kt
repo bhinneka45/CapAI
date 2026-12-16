@@ -94,7 +94,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 syncMusic()
             }
 
-            override fun onPlaybackStateChanged(playbackState: Int) = refreshPlaying()
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) setRestoring(false)
+                refreshPlaying()
+            }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = refreshPlaying()
 
@@ -105,6 +108,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                setRestoring(false)
+                CrashLog.record(getApplication(), "Pemutar", error.stackTraceToString())
                 message = "Video tidak bisa diputar: ${error.errorCodeName}"
             }
         })
@@ -119,7 +124,22 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /**
+     * Penanda "sedang membuka proyek". Kalau aplikasi berhenti sebelum pemutar siap, penanda ini tertinggal
+     * dan pembukaan berikutnya melewati proyek itu, supaya aplikasi tidak terjebak berhenti terus.
+     */
+    private fun setRestoring(value: Boolean) {
+        preferences.edit().putBoolean(KEY_RESTORING, value).commit()
+    }
+
     private fun restoreProject() = viewModelScope.launch {
+        if (preferences.getBoolean(KEY_RESTORING, false)) {
+            setRestoring(false)
+            withContext(Dispatchers.IO) { store.backup() }
+            CrashLog.record(getApplication(), "Pembukaan proyek", "Aplikasi berhenti saat membuka proyek terakhir; proyek dilewati.")
+            message = "Aplikasi sempat berhenti saat membuka proyek terakhir, jadi proyek tidak dibuka otomatis. Salinannya disimpan."
+            return@launch
+        }
         val loaded = withContext(Dispatchers.IO) { store.load() }
         message = loaded.problem
         if (loaded.timeline.clips.isEmpty()) return@launch
@@ -129,6 +149,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         // Tidak disimpan ulang: klip yang hilang sementara tetap ada di berkas sampai ada editan baru.
         history = History(loaded.timeline)
         updateMusic()
+        setRestoring(true)
         reload(0)
     }
 
@@ -441,7 +462,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (timeline.clips.isEmpty()) return
         val (width, height) = PreviewComposition.size(timeline)
         videoRatio = width.toFloat() / height
-        player.setComposition(PreviewComposition.build(timeline))
+        try {
+            player.setComposition(PreviewComposition.build(timeline))
+        } catch (e: RuntimeException) {
+            setRestoring(false)
+            CrashLog.record(getApplication(), "Pratinjau", e.stackTraceToString())
+            message = "Pratinjau tidak bisa disiapkan: ${e.message}"
+            return
+        }
         player.prepare()
         seek(newPosition)
     }
@@ -480,6 +508,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     private companion object {
         const val END_TOLERANCE_MS = 50L
+        const val KEY_RESTORING = "memulihkan"
         const val TEXT_DURATION_MS = 3_000L
         const val STICKER_DURATION_MS = 3_000L
         const val MUSIC_DRIFT_MS = 600L

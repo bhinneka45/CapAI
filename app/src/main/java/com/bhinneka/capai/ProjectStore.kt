@@ -24,6 +24,11 @@ class ProjectStore(private val context: Context) {
         }
     }
 
+    /** Menyalin proyek tersimpan sebelum ada editan baru yang menimpanya. */
+    fun backup() {
+        runCatching { if (file.exists()) file.copyTo(File(context.filesDir, "proyek.cadangan.json"), overwrite = true) }
+    }
+
     fun load(): LoadedProject {
         val text = try {
             atomic.readFully().decodeToString()
