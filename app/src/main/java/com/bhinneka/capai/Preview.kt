@@ -31,7 +31,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import com.bhinneka.capai.EditorViewModel.Selection
@@ -91,11 +90,11 @@ fun Preview(model: EditorViewModel) {
                                 private var surface: Surface? = null
 
                                 override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
-                                    surface = Surface(texture).also { model.player.setVideoSurface(it, Size(width, height)) }
+                                    surface = Surface(texture).also { model.player.setVideoSurface(it, androidx.media3.common.util.Size(width, height)) }
                                 }
 
                                 override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) {
-                                    surface?.let { model.player.setVideoSurface(it, Size(width, height)) }
+                                    surface?.let { model.player.setVideoSurface(it, androidx.media3.common.util.Size(width, height)) }
                                 }
 
                                 override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
