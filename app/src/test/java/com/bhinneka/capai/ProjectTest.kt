@@ -144,11 +144,14 @@ class ProjectTest {
         val sumber = clip.copy(id = 9, endMs = 3_000)
         val satu = dua.addOverlay(sumber, 10, 1_000)!!
         assertEquals(1_000L to 4_000L, satu.overlays[0].startMs to satu.overlays[0].endMs)
-        // Menaruh lagi di tempat terisi: dimulai sesudah lapis pertama dan dipotong di akhir timeline.
+        // Menaruh lagi di tempat terisi: dimulai sesudah lapis pertama.
         val dua2 = satu.addOverlay(sumber, 11, 2_000)!!
         assertEquals(4_000L, dua2.overlays[1].startMs)
-        assertEquals(8_000L, dua2.overlays[1].endMs)
-        assertNull(dua2.addOverlay(sumber, 12, 7_999))
+        assertEquals(7_000L, dua2.overlays[1].endMs)
+        // Sisa ruangnya dipotong di akhir timeline; sesudah itu tidak ada tempat lagi.
+        val tiga = dua2.addOverlay(sumber, 12, 6_000)!!
+        assertEquals(7_000L to 8_000L, tiga.overlays[2].startMs to tiga.overlays[2].endMs)
+        assertNull(tiga.addOverlay(sumber, 13, 7_500))
         assertEquals(dua2, ProjectCodec.decode(ProjectCodec.encode(dua2)))
         assertFalse(ExportSettings(quality = ExportQuality.ORIGINAL).allowsCopy(satu.copy(clips = listOf(clip))))
         assertEquals(satu.overlays[0].sourceStartMs + 500, satu.overlays[0].sourceTime(1_500))
