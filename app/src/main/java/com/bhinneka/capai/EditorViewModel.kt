@@ -68,8 +68,23 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     // Prewarming menyiapkan decoder klip berikutnya lebih dulu, dan preload mengisi buffernya.
     val player: ExoPlayer = ExoPlayer.Builder(
         application,
-        androidx.media3.exoplayer.DefaultRenderersFactory(application)
-            .experimentalSetEnableMediaCodecVideoRendererPrewarming(true),
+        object : androidx.media3.exoplayer.DefaultRenderersFactory(application) {
+            // Buffer audio lebih panjang supaya jeda kecil di sambungan klip tidak terdengar sebagai suara putus.
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): androidx.media3.exoplayer.audio.AudioSink =
+                androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioTrackBufferSizeProvider(
+                        androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider.Builder()
+                            .setMinPcmBufferDurationUs(AUDIO_BUFFER_US.toInt())
+                            .build(),
+                    )
+                    .build()
+        }.experimentalSetEnableMediaCodecVideoRendererPrewarming(true),
     ).build().apply {
         preloadConfiguration = androidx.media3.exoplayer.ExoPlayer.PreloadConfiguration(PRELOAD_US)
     }
@@ -512,6 +527,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         const val TEXT_DURATION_MS = 3_000L
         const val STICKER_DURATION_MS = 3_000L
         const val PRELOAD_US = 3_000_000L
+        const val AUDIO_BUFFER_US = 1_000_000L
         const val MUSIC_DRIFT_MS = 600L
         const val MUSIC_RESYNC_COOLDOWN_MS = 3_000L
     }
