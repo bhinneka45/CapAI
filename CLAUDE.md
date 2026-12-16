@@ -62,6 +62,11 @@ Jawab dan tulis teks antarmuka dalam bahasa Indonesia.
 - "Asli" hanya disalin tanpa encode kalau satu klip utuh tanpa teks, musik, dan ubahan volume.
 - Belum diuji khusus: gabungan klip HDR dengan SDR, dan klip beda rasio.
 
+- Pratinjau memutar klip sebagai daftar putar ExoPlayer. Di sambungan klip masih ada bunyi "tuk" kecil
+  pada audio asli; sudah dicoba buffer audio dan prewarming decoder, belum hilang sepenuhnya. Pemutar
+  `CompositionPlayer` (branch `tahap-4b4`) dicoba dan dibatalkan: butuh `setDurationUs` pada tiap
+  `EditedMediaItem` dan hanya menerima `Surface`, bukan `TextureView`. Belum diuji sampai tuntas di HP.
+
 ## Checklist 6 lapis
 1. Rules file: file ini. Perbarui kalau aturan atau struktur berubah.
 2. Test: logika timeline sudah. Ekspor tetap dites di HP.
