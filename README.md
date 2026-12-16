@@ -14,7 +14,10 @@ Selanjutnya pakai menu **Pengaturan > Cek pembaruan** di aplikasi.
 - [x] 4b-1. Filter
 - [x] 4b-2. Kecepatan
 - [x] 4b-3. Transisi dan stiker (v0.8.1; pratinjau tetap ExoPlayer, bunyi "tuk" kecil di sambungan klip dibiarkan)
-- [ ] 5. Keyframe, chroma key, masking, layer
+- [ ] 5a. Video lapis (picture-in-picture)
+- [ ] 5b. Keyframe
+- [ ] 5c. Chroma key
+- [ ] 5d. Masking
 - [ ] 6. Subtitle otomatis dan hapus latar
 
 Aturan proyek ada di `CLAUDE.md`. Kunci tanda tangan disimpan di GitHub Secrets, bukan di repo.
