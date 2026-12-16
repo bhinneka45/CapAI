@@ -140,6 +140,21 @@ class ProjectTest {
     }
 
     @Test
+    fun videoLapisDitaruhDanDibatasi() {
+        val sumber = clip.copy(id = 9, endMs = 3_000)
+        val satu = dua.addOverlay(sumber, 10, 1_000)!!
+        assertEquals(1_000L to 4_000L, satu.overlays[0].startMs to satu.overlays[0].endMs)
+        // Menaruh lagi di tempat terisi: dimulai sesudah lapis pertama dan dipotong di akhir timeline.
+        val dua2 = satu.addOverlay(sumber, 11, 2_000)!!
+        assertEquals(4_000L, dua2.overlays[1].startMs)
+        assertEquals(8_000L, dua2.overlays[1].endMs)
+        assertNull(dua2.addOverlay(sumber, 12, 7_999))
+        assertEquals(dua2, ProjectCodec.decode(ProjectCodec.encode(dua2)))
+        assertFalse(ExportSettings(quality = ExportQuality.ORIGINAL).allowsCopy(satu.copy(clips = listOf(clip))))
+        assertEquals(satu.overlays[0].sourceStartMs + 500, satu.overlays[0].sourceTime(1_500))
+    }
+
+    @Test
     fun proyekVersiLamaTetapBisaDibuka() {
         val lama = "{\"version\":1,\"clips\":[{\"id\":1,\"uri\":\"u\",\"sourceDurationMs\":900," +
             "\"width\":10,\"height\":20,\"startMs\":0,\"endMs\":900}]}"

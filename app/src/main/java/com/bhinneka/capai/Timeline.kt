@@ -46,6 +46,31 @@ data class StickerItem(
     fun isVisibleAt(positionMs: Long): Boolean = positionMs >= startMs && positionMs < endMs
 }
 
+/**
+ * Video kedua yang tampil di atas video utama (picture-in-picture). [startMs]/[endMs] adalah waktu di
+ * timeline, [sourceStartMs] titik awal di video sumber. [x]/[y] pusatnya dan [size] lebarnya, semuanya
+ * pecahan dari ukuran bingkai. Suaranya dibisukan.
+ */
+data class OverlayClip(
+    val id: Long,
+    val uri: String,
+    val sourceDurationMs: Long,
+    val width: Int,
+    val height: Int,
+    val sourceStartMs: Long = 0,
+    val startMs: Long,
+    val endMs: Long,
+    val x: Float = 0.72f,
+    val y: Float = 0.25f,
+    val size: Float = 0.4f,
+) {
+    val durationMs: Long get() = endMs - startMs
+    fun isVisibleAt(positionMs: Long): Boolean = positionMs >= startMs && positionMs < endMs
+
+    /** Waktu di video sumber untuk posisi timeline [positionMs]. */
+    fun sourceTime(positionMs: Long): Long = sourceStartMs + (positionMs - startMs)
+}
+
 /** Potongan video pada timeline. [startMs] dan [endMs] mengacu ke waktu di video sumber. */
 data class Clip(
     val id: Long,
@@ -98,6 +123,7 @@ data class Timeline(
     val music: MusicTrack? = null,
     val videoVolume: Float = 1f,
     val stickers: List<StickerItem> = emptyList(),
+    val overlays: List<OverlayClip> = emptyList(),
 ) {
 
     val durationMs: Long get() = clips.sumOf { it.durationMs }
@@ -169,6 +195,7 @@ data class Timeline(
         return changed.copy(
             texts = texts.mapNotNull { item -> fit(item.startMs, item.endMs)?.let { item.copy(startMs = it.first, endMs = it.second) } },
             stickers = stickers.mapNotNull { item -> fit(item.startMs, item.endMs)?.let { item.copy(startMs = it.first, endMs = it.second) } },
+            overlays = overlays.mapNotNull { item -> fit(item.startMs, item.endMs)?.let { item.copy(startMs = it.first, endMs = it.second) } },
         )
     }
 
@@ -204,6 +231,26 @@ data class Timeline(
         }
         return best
     }
+
+    /**
+     * Menaruh [source] sebagai video lapis di [at]. Kalau tempat itu sudah terisi lapis lain, ditaruh
+     * sesudahnya; panjangnya dibatasi sampai akhir timeline atau lapis berikutnya. Null kalau tidak muat.
+     */
+    fun addOverlay(source: Clip, id: Long, at: Long): Timeline? {
+        val total = durationMs
+        var start = at.coerceIn(0, maxOf(0, total - MIN_CLIP_MS))
+        overlays.sortedBy { it.startMs }.forEach { if (start >= it.startMs && start < it.endMs) start = it.endMs }
+        val nextStart = overlays.filter { it.startMs >= start }.minOfOrNull { it.startMs } ?: total
+        val end = minOf(start + (source.endMs - source.startMs), total, nextStart)
+        if (end - start < MIN_CLIP_MS) return null
+        val item = OverlayClip(id, source.uri, source.sourceDurationMs, source.width, source.height, source.startMs, start, end)
+        return copy(overlays = overlays + item)
+    }
+
+    fun updateOverlay(id: Long, edit: (OverlayClip) -> OverlayClip): Timeline =
+        copy(overlays = overlays.map { if (it.id == id) edit(it) else it })
+
+    fun removeOverlay(id: Long): Timeline = copy(overlays = overlays.filterNot { it.id == id })
 
     fun updateSticker(id: Long, edit: (StickerItem) -> StickerItem): Timeline =
         copy(stickers = stickers.map { if (it.id == id) edit(it) else it })

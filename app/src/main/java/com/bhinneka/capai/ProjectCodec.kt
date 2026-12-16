@@ -55,11 +55,29 @@ object ProjectCodec {
                     .put("color", sticker.color),
             )
         }
+        val overlays = JSONArray()
+        timeline.overlays.forEach { item ->
+            overlays.put(
+                JSONObject()
+                    .put("id", item.id)
+                    .put("uri", item.uri)
+                    .put("sourceDurationMs", item.sourceDurationMs)
+                    .put("width", item.width)
+                    .put("height", item.height)
+                    .put("sourceStartMs", item.sourceStartMs)
+                    .put("startMs", item.startMs)
+                    .put("endMs", item.endMs)
+                    .put("x", item.x.toDouble())
+                    .put("y", item.y.toDouble())
+                    .put("size", item.size.toDouble()),
+            )
+        }
         val json = JSONObject()
             .put("version", VERSION)
             .put("clips", clips)
             .put("texts", texts)
             .put("stickers", stickers)
+            .put("overlays", overlays)
             .put("videoVolume", timeline.videoVolume.toDouble())
         timeline.music?.let {
             json.put(
@@ -128,6 +146,23 @@ object ProjectCodec {
                 color = item.getInt("color"),
             )
         }
+        val overlayArray = json.optJSONArray("overlays") ?: JSONArray()
+        val overlays = (0 until overlayArray.length()).map { index ->
+            val item = overlayArray.getJSONObject(index)
+            OverlayClip(
+                id = item.getLong("id"),
+                uri = item.getString("uri"),
+                sourceDurationMs = item.getLong("sourceDurationMs"),
+                width = item.getInt("width"),
+                height = item.getInt("height"),
+                sourceStartMs = item.getLong("sourceStartMs"),
+                startMs = item.getLong("startMs"),
+                endMs = item.getLong("endMs"),
+                x = item.getDouble("x").toFloat(),
+                y = item.getDouble("y").toFloat(),
+                size = item.getDouble("size").toFloat(),
+            )
+        }
         val music = json.optJSONObject("music")?.let {
             MusicTrack(
                 uri = it.getString("uri"),
@@ -137,7 +172,7 @@ object ProjectCodec {
             )
         }
         val volume = json.optDouble("videoVolume", 1.0).toFloat()
-        if (json.getInt("version") == VERSION && valid) Timeline(clips, texts, music, volume, stickers) else null
+        if (json.getInt("version") == VERSION && valid) Timeline(clips, texts, music, volume, stickers, overlays) else null
     } catch (e: JSONException) {
         null
     }

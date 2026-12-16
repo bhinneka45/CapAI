@@ -7,7 +7,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.Effect
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.OverlaySettings
+import androidx.media3.common.VideoCompositorSettings
+import androidx.media3.common.util.Size
+import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.ChannelMixingAudioProcessor
@@ -200,9 +205,70 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
                 .build()
             sequences += EditedMediaItemSequence.withAudioFrom(listOf(item))
         }
+        val overlays = if (encode) usableOverlays(timeline) else emptyList()
+        if (overlays.isNotEmpty()) sequences += overlaySequence(overlays)
         return Composition.Builder(sequences)
             .setHdrMode(attempt.hdrMode)
+            .apply { if (overlays.isNotEmpty()) setVideoCompositorSettings(OverlayCompositor(overlays, width, height)) }
             .build()
+    }
+
+    /** Video lapis berurutan tanpa tumpang tindih: yang menimpa lapis sebelumnya dimundurkan awalnya. */
+    private fun usableOverlays(timeline: Timeline): List<OverlayClip> {
+        var cursor = 0L
+        return timeline.overlays.sortedBy { it.startMs }.mapNotNull { item ->
+            val start = maxOf(item.startMs, cursor)
+            val end = minOf(item.endMs, timeline.durationMs)
+            if (end - start < Timeline.MIN_CLIP_MS) {
+                null
+            } else {
+                cursor = end
+                item.copy(startMs = start, endMs = end, sourceStartMs = item.sourceStartMs + (start - item.startMs))
+            }
+        }
+    }
+
+    private fun overlaySequence(overlays: List<OverlayClip>): EditedMediaItemSequence {
+        val builder = EditedMediaItemSequence.Builder(C.TRACK_TYPE_VIDEO)
+        var cursor = 0L
+        overlays.forEach { item ->
+            if (item.startMs > cursor) builder.addGap((item.startMs - cursor) * 1000)
+            val media = MediaItem.Builder()
+                .setUri(item.uri)
+                .setClippingConfiguration(
+                    MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(item.sourceTime(item.startMs))
+                        .setEndPositionMs(item.sourceTime(item.endMs))
+                        .build(),
+                )
+                .build()
+            builder.addItem(EditedMediaItem.Builder(media).setRemoveAudio(true).build())
+            cursor = item.endMs
+        }
+        return builder.build()
+    }
+
+    /** Menaruh video lapis di posisi dan ukurannya; di luar waktu tampilnya dibuat transparan. */
+    private class OverlayCompositor(
+        private val overlays: List<OverlayClip>,
+        private val outputWidth: Int,
+        private val outputHeight: Int,
+    ) : VideoCompositorSettings {
+        override fun getOutputSize(inputSizes: List<Size>): Size = Size(outputWidth, outputHeight)
+
+        override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): OverlaySettings {
+            if (inputId == 0) return StaticOverlaySettings.Builder().build()
+            val time = presentationTimeUs / 1000
+            val item = overlays.firstOrNull { time >= it.startMs && time < it.endMs }
+                ?: return StaticOverlaySettings.Builder().setAlphaScale(0f).build()
+            // Bingkai video lapis direntangkan memenuhi layar lalu diskalakan; rasionya dijaga lewat skala Y.
+            val scaleX = item.size
+            val scaleY = item.size * outputWidth / outputHeight * item.height / item.width
+            return StaticOverlaySettings.Builder()
+                .setScale(scaleX, scaleY)
+                .setBackgroundFrameAnchor(item.x * 2f - 1f, 1f - item.y * 2f)
+                .build()
+        }
     }
 
     /** Menyetel kekerasan suara sekaligus menyeragamkan ke stereo supaya bisa dicampur. */

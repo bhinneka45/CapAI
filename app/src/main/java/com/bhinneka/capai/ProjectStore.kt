@@ -39,12 +39,14 @@ class ProjectStore(private val context: Context) {
         val available = saved.clips.filter { canRead(Uri.parse(it.uri)) }
         val missing = saved.clips.size - available.size
         val music = saved.music?.takeIf { canRead(Uri.parse(it.uri)) }
+        val overlays = saved.overlays.filter { canRead(Uri.parse(it.uri)) }
         val problems = listOfNotNull(
+            "${saved.overlays.size - overlays.size} video lapis hilang.".takeIf { overlays.size < saved.overlays.size },
             "$missing klip hilang: videonya sudah dihapus atau tidak bisa diakses.".takeIf { missing > 0 },
             "Musik proyek tidak bisa diakses lagi.".takeIf { saved.music != null && music == null },
         )
         return LoadedProject(
-            saved.copy(clips = available, music = music),
+            saved.copy(clips = available, music = music, overlays = overlays),
             problems.joinToString("\n").ifEmpty { null },
         )
     }

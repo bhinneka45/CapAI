@@ -9,6 +9,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 
@@ -41,6 +43,19 @@ fun Preview(model: EditorViewModel) {
     var size by remember { mutableStateOf(IntSize.Zero) }
     var dragged by remember { mutableStateOf<TextItem?>(null) }
     var draggedSticker by remember { mutableStateOf<StickerItem?>(null) }
+    var draggedOverlay by remember { mutableStateOf<OverlayClip?>(null) }
+    val overlay = model.activeOverlay?.let { if (it.id == draggedOverlay?.id) draggedOverlay else it }
+    val latestOverlay by rememberUpdatedState(overlay)
+
+    fun overlayBox(item: OverlayClip): androidx.compose.ui.geometry.Rect {
+        val width = size.width * item.size
+        val height = width * item.height / item.width
+        val cx = item.x * size.width
+        val cy = item.y * size.height
+        return androidx.compose.ui.geometry.Rect(cx - width / 2, cy - height / 2, cx + width / 2, cy + height / 2)
+    }
+
+    fun overlayAt(point: Offset): OverlayClip? = latestOverlay?.takeIf { overlayBox(it).contains(point) }
     val visible = model.timeline.texts
         .filter { it.isVisibleAt(model.positionMs) }
         .map { if (it.id == dragged?.id) dragged!! else it }
@@ -97,6 +112,17 @@ fun Preview(model: EditorViewModel) {
             },
             modifier = Modifier.fillMaxSize(),
         )
+        overlay?.let { item ->
+            val box = overlayBox(item)
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            AndroidView(
+                factory = { context -> TextureView(context).also { model.overlayPlayer.setVideoTextureView(it) } },
+                onRelease = { model.overlayPlayer.clearVideoTextureView(it) },
+                modifier = Modifier
+                    .offset { androidx.compose.ui.unit.IntOffset(box.left.toInt(), box.top.toInt()) }
+                    .size(with(density) { box.width.toDp() }, with(density) { box.height.toDp() }),
+            )
+        }
         Canvas(
             Modifier
                 .fillMaxSize()
@@ -110,6 +136,9 @@ fun Preview(model: EditorViewModel) {
                         } else if (hitSticker != null) {
                             model.pause()
                             model.select(Selection.Sticker(hitSticker.id))
+                        } else if (overlayAt(point) != null) {
+                            model.pause()
+                            model.select(Selection.Overlay(overlayAt(point)!!.id))
                         } else {
                             model.togglePlay()
                         }
@@ -130,16 +159,27 @@ fun Preview(model: EditorViewModel) {
                                     model.select(Selection.Sticker(it.id))
                                 }
                             }
+                            draggedOverlay = if (dragged != null || draggedSticker != null) {
+                                null
+                            } else {
+                                overlayAt(point)?.also {
+                                    model.pause()
+                                    model.select(Selection.Overlay(it.id))
+                                }
+                            }
                         },
                         onDragEnd = {
                             dragged?.let { moved -> model.updateText(moved.id) { it.copy(x = moved.x, y = moved.y) } }
                             draggedSticker?.let { moved -> model.updateSticker(moved.id) { it.copy(x = moved.x, y = moved.y) } }
+                            draggedOverlay?.let { moved -> model.updateOverlay(moved.id) { it.copy(x = moved.x, y = moved.y) } }
                             dragged = null
                             draggedSticker = null
+                            draggedOverlay = null
                         },
                         onDragCancel = {
                             dragged = null
                             draggedSticker = null
+                            draggedOverlay = null
                         },
                     ) { change, amount ->
                         val dx = amount.x / size.width
@@ -152,6 +192,10 @@ fun Preview(model: EditorViewModel) {
                             change.consume()
                             draggedSticker = it.copy(x = (it.x + dx).coerceIn(0f, 1f), y = (it.y + dy).coerceIn(0f, 1f))
                         }
+                        draggedOverlay?.let {
+                            change.consume()
+                            draggedOverlay = it.copy(x = (it.x + dx).coerceIn(0f, 1f), y = (it.y + dy).coerceIn(0f, 1f))
+                        }
                     }
                 },
         ) {
@@ -160,8 +204,13 @@ fun Preview(model: EditorViewModel) {
             fade?.let { drawRect(Color(it.color), alpha = it.alpha) }
             val selectedText = (model.selection as? Selection.Text)?.id
             val selectedSticker = (model.selection as? Selection.Sticker)?.id
+            val selectedOverlay = (model.selection as? Selection.Overlay)?.id
             val box = visible.firstOrNull { it.id == selectedText }?.let { TextRenderer.bounds(it, size.width, size.height) }
                 ?: visibleStickers.firstOrNull { it.id == selectedSticker }?.let { StickerRenderer.bounds(it, size.width, size.height) }
+                ?: overlay?.takeIf { it.id == selectedOverlay }?.let {
+                    val r = overlayBox(it)
+                    android.graphics.RectF(r.left, r.top, r.right, r.bottom)
+                }
             box?.let {
                 drawRect(
                     Color.White,

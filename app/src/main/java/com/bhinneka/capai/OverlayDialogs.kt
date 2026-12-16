@@ -92,3 +92,20 @@ fun TransitionDialog(current: TransitionType, close: () -> Unit, apply: (Transit
         dismissButton = { TextButton(onClick = close) { Text("Batal") } },
     )
 }
+
+@Composable
+fun OverlaySizeDialog(current: Float, close: () -> Unit, apply: (Float) -> Unit) {
+    var size by rememberSaveable { mutableFloatStateOf(current) }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Ukuran video lapis") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Slider(value = size, onValueChange = { size = it }, valueRange = 0.15f..1f)
+                Text("Geser videonya di pratinjau untuk memindahkan posisinya.", style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { Button(onClick = { apply(size) }) { Text("Simpan") } },
+        dismissButton = { TextButton(onClick = close) { Text("Batal") } },
+    )
+}

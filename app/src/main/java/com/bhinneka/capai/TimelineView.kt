@@ -45,9 +45,10 @@ private val CLIP_TOP = 24.dp
 private val CLIP_HEIGHT = 56.dp
 private val TEXT_TOP = 86.dp
 private val STICKER_TOP = 114.dp
-private val MUSIC_TOP = 142.dp
+private val OVERLAY_TOP = 142.dp
+private val MUSIC_TOP = 170.dp
 private val TRACK_HEIGHT = 24.dp
-private val TOTAL_HEIGHT = 170.dp
+private val TOTAL_HEIGHT = 198.dp
 
 private val accent = Color(0xFF7C6CFF)
 
@@ -57,6 +58,8 @@ private sealed interface Drag {
     data class TrimText(val id: Long, val left: Boolean, val deltaMs: Long) : Drag
     data class TrimSticker(val id: Long, val left: Boolean, val deltaMs: Long) : Drag
     data class MoveSticker(val id: Long, val deltaMs: Long) : Drag
+    data class TrimOverlay(val id: Long, val left: Boolean, val deltaMs: Long) : Drag
+    data class MoveOverlay(val id: Long, val deltaMs: Long) : Drag
     data class MoveClip(val index: Int, val x: Float) : Drag
     data class MoveText(val id: Long, val deltaMs: Long) : Drag
 }
@@ -91,6 +94,20 @@ private fun preview(timeline: Timeline, drag: Drag?): Timeline = when (drag) {
         }
     }
     is Drag.MoveSticker -> timeline.updateSticker(drag.id) {
+        val start = (it.startMs + drag.deltaMs).coerceIn(0, maxOf(0, timeline.durationMs - it.durationMs))
+        it.copy(startMs = start, endMs = start + it.durationMs)
+    }
+    is Drag.TrimOverlay -> timeline.updateOverlay(drag.id) {
+        if (drag.left) {
+            // Tidak bisa ditarik lebih awal dari awal video sumbernya.
+            val start = (it.startMs + drag.deltaMs).coerceIn(maxOf(0, it.startMs - it.sourceStartMs), it.endMs - MIN_TEXT_MS)
+            it.copy(startMs = start, sourceStartMs = it.sourceStartMs + (start - it.startMs))
+        } else {
+            val limit = minOf(maxOf(timeline.durationMs, it.startMs + MIN_TEXT_MS), it.startMs + it.sourceDurationMs - it.sourceStartMs)
+            it.copy(endMs = (it.endMs + drag.deltaMs).coerceIn(it.startMs + MIN_TEXT_MS, maxOf(limit, it.startMs + MIN_TEXT_MS)))
+        }
+    }
+    is Drag.MoveOverlay -> timeline.updateOverlay(drag.id) {
         val start = (it.startMs + drag.deltaMs).coerceIn(0, maxOf(0, timeline.durationMs - it.durationMs))
         it.copy(startMs = start, endMs = start + it.durationMs)
     }
@@ -155,7 +172,8 @@ fun TimelineView(model: EditorViewModel, modifier: Modifier = Modifier) {
                     val y = down.position.y
                     val onClips = y >= CLIP_TOP.toPx() && y < CLIP_TOP.toPx() + CLIP_HEIGHT.toPx()
                     val onTexts = y >= TEXT_TOP.toPx() && y < STICKER_TOP.toPx()
-                    val onStickers = y >= STICKER_TOP.toPx() && y < MUSIC_TOP.toPx()
+                    val onStickers = y >= STICKER_TOP.toPx() && y < OVERLAY_TOP.toPx()
+                    val onOverlays = y >= OVERLAY_TOP.toPx() && y < MUSIC_TOP.toPx()
                     val onMusic = y >= MUSIC_TOP.toPx()
                     val time = timeAt(x)
                     val clipIndex = if (onClips && time >= 0 && time < timeline.durationMs) {
@@ -165,6 +183,7 @@ fun TimelineView(model: EditorViewModel, modifier: Modifier = Modifier) {
                     }
                     val text = if (onTexts) timeline.texts.lastOrNull { it.isVisibleAt(time) } else null
                     val sticker = if (onStickers) timeline.stickers.lastOrNull { it.isVisibleAt(time) } else null
+                    val overlayItem = if (onOverlays) timeline.overlays.lastOrNull { it.isVisibleAt(time) } else null
 
                     // 1. Ujung klip atau teks yang sedang dipilih.
                     val reach = 18.dp.toPx()
@@ -198,6 +217,15 @@ fun TimelineView(model: EditorViewModel, modifier: Modifier = Modifier) {
                                 !onStickers || item == null -> null
                                 abs(x - xOf(item.startMs)) < reach -> { d -> Drag.TrimSticker(item.id, true, d) }
                                 abs(x - xOf(item.endMs)) < reach -> { d -> Drag.TrimSticker(item.id, false, d) }
+                                else -> null
+                            }
+                        }
+                        is Selection.Overlay -> {
+                            val item = timeline.overlays.firstOrNull { it.id == selected.id }
+                            when {
+                                !onOverlays || item == null -> null
+                                abs(x - xOf(item.startMs)) < reach -> { d -> Drag.TrimOverlay(item.id, true, d) }
+                                abs(x - xOf(item.endMs)) < reach -> { d -> Drag.TrimOverlay(item.id, false, d) }
                                 else -> null
                             }
                         }
@@ -257,11 +285,15 @@ fun TimelineView(model: EditorViewModel, modifier: Modifier = Modifier) {
                                     if (!sticker.isVisibleAt(position)) model.seek(time)
                                     model.select(Selection.Sticker(sticker.id))
                                 }
+                                overlayItem != null -> {
+                                    if (!overlayItem.isVisibleAt(position)) model.seek(time)
+                                    model.select(Selection.Overlay(overlayItem.id))
+                                }
                                 onMusic && timeline.music != null -> model.select(Selection.Music)
                                 else -> model.select(Selection.None)
                             }
                         }
-                        "tahan" -> if (clipIndex != null || text != null || sticker != null) {
+                        "tahan" -> if (clipIndex != null || text != null || sticker != null || overlayItem != null) {
                             model.pause()
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             follow(down.id) { _, now ->
@@ -269,8 +301,10 @@ fun TimelineView(model: EditorViewModel, modifier: Modifier = Modifier) {
                                     Drag.MoveClip(clipIndex, now.x)
                                 } else if (text != null) {
                                     Drag.MoveText(text.id, ((now.x - last.x) / pxPerMs()).roundToLong())
+                                } else if (sticker != null) {
+                                    Drag.MoveSticker(sticker.id, ((now.x - last.x) / pxPerMs()).roundToLong())
                                 } else {
-                                    Drag.MoveSticker(sticker!!.id, ((now.x - last.x) / pxPerMs()).roundToLong())
+                                    Drag.MoveOverlay(overlayItem!!.id, ((now.x - last.x) / pxPerMs()).roundToLong())
                                 }
                             }
                             val moved = drag
@@ -340,6 +374,14 @@ fun TimelineView(model: EditorViewModel, modifier: Modifier = Modifier) {
                 drawSelection(left, width, STICKER_TOP.toPx(), TRACK_HEIGHT.toPx())
             }
         }
+        shown.overlays.forEach { item ->
+            val left = xOf(item.startMs)
+            val width = item.durationMs * scale
+            drawBar(left, width, OVERLAY_TOP.toPx(), Color(0xFF2F6DB5), "Lapis")
+            if ((model.selection as? Selection.Overlay)?.id == item.id) {
+                drawSelection(left, width, OVERLAY_TOP.toPx(), TRACK_HEIGHT.toPx())
+            }
+        }
         // Penanda transisi di sambungan klip.
         var boundary = 0L
         shown.clips.forEachIndexed { index, clip ->
@@ -383,6 +425,8 @@ private fun commit(model: EditorViewModel, drag: Drag?) {
         is Drag.MoveText -> next.texts.firstOrNull { it.id == drag.id }?.let { model.updateText(drag.id) { _ -> it } }
         is Drag.TrimSticker -> next.stickers.firstOrNull { it.id == drag.id }?.let { model.updateSticker(drag.id) { _ -> it } }
         is Drag.MoveSticker -> next.stickers.firstOrNull { it.id == drag.id }?.let { model.updateSticker(drag.id) { _ -> it } }
+        is Drag.TrimOverlay -> next.overlays.firstOrNull { it.id == drag.id }?.let { model.updateOverlay(drag.id) { _ -> it } }
+        is Drag.MoveOverlay -> next.overlays.firstOrNull { it.id == drag.id }?.let { model.updateOverlay(drag.id) { _ -> it } }
         is Drag.MoveClip, null -> Unit
     }
 }

@@ -113,6 +113,9 @@ private fun Editor(model: EditorViewModel, openSettings: () -> Unit, openExport:
     val pickVideos = {
         addVideos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
     }
+    val pickOverlay = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) model.addOverlay(uri)
+    }
     val pickAudio = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.setMusic(uri)
     }
@@ -122,6 +125,7 @@ private fun Editor(model: EditorViewModel, openSettings: () -> Unit, openExport:
     var showFilter by rememberSaveable { mutableStateOf(false) }
     var showSpeed by rememberSaveable { mutableStateOf(false) }
     var showTransition by rememberSaveable { mutableStateOf(false) }
+    var showOverlaySize by rememberSaveable { mutableStateOf(false) }
     // null: tertutup; 0: stiker baru; selain itu id stiker yang diubah.
     var stickerDialog by rememberSaveable { mutableStateOf<Long?>(null) }
     val timeline = model.timeline
@@ -203,6 +207,10 @@ private fun Editor(model: EditorViewModel, openSettings: () -> Unit, openExport:
                         model.pause()
                         stickerDialog = 0L
                     }
+                    Tool(R.drawable.ic_overlay, "Lapis", hasClips) {
+                        model.pause()
+                        pickOverlay.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                    }
                     Tool(R.drawable.ic_volume, "Suara video", hasClips) { volumeOfMusic = false }
                     Tool(R.drawable.ic_add, "Video", onClick = pickVideos)
                 }
@@ -229,6 +237,11 @@ private fun Editor(model: EditorViewModel, openSettings: () -> Unit, openExport:
                 is Selection.Sticker -> {
                     back()
                     Tool(R.drawable.ic_edit, "Ubah") { stickerDialog = selection.id }
+                    Tool(R.drawable.ic_delete, "Hapus", onClick = model::deleteSelected)
+                }
+                is Selection.Overlay -> {
+                    back()
+                    Tool(R.drawable.ic_edit, "Ukuran") { showOverlaySize = true }
                     Tool(R.drawable.ic_delete, "Hapus", onClick = model::deleteSelected)
                 }
                 Selection.Music -> {
@@ -261,6 +274,18 @@ private fun Editor(model: EditorViewModel, openSettings: () -> Unit, openExport:
                 model.updateSticker(id) { it.copy(shape = shape, color = color, size = size) }
             }
             stickerDialog = null
+        }
+    }
+    if (showOverlaySize) {
+        val id = (model.selection as? Selection.Overlay)?.id
+        val item = timeline.overlays.firstOrNull { it.id == id }
+        if (item == null) {
+            showOverlaySize = false
+        } else {
+            OverlaySizeDialog(item.size, close = { showOverlaySize = false }) { size ->
+                model.updateOverlay(item.id) { it.copy(size = size) }
+                showOverlaySize = false
+            }
         }
     }
     if (showTransition) {

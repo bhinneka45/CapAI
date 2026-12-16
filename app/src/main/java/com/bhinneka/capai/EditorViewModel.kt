@@ -35,6 +35,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         data class ClipItem(val id: Long) : Selection
         data class Text(val id: Long) : Selection
         data class Sticker(val id: Long) : Selection
+        data class Overlay(val id: Long) : Selection
         data object Music : Selection
     }
 
@@ -88,6 +89,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     ).build().apply {
         preloadConfiguration = androidx.media3.exoplayer.ExoPlayer.PreloadConfiguration(PRELOAD_US)
     }
+    /** Pemutar video lapis; suaranya dibisukan dan gambarnya tampil di atas pratinjau. */
+    val overlayPlayer: ExoPlayer = ExoPlayer.Builder(application).build().apply { volume = 0f }
+    var activeOverlay by mutableStateOf<OverlayClip?>(null)
+        private set
+    private var loadedOverlay: OverlayClip? = null
+    private var lastOverlaySeek = 0L
+
     private val musicPlayer: ExoPlayer = ExoPlayer.Builder(application).build().apply {
         // Seek ke titik terdekat jauh lebih cepat pada MP3 tanpa indeks.
         setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
@@ -136,6 +144,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 if (player.isPlaying && !scrubbing) {
                     syncPosition()
                     syncMusic()
+                    syncOverlay()
                 }
                 delay(33)
             }
@@ -147,7 +156,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         message = loaded.problem
         if (loaded.timeline.clips.isEmpty()) return@launch
         val ids = loaded.timeline.clips.map { it.id } + loaded.timeline.texts.map { it.id } +
-            loaded.timeline.stickers.map { it.id }
+            loaded.timeline.stickers.map { it.id } + loaded.timeline.overlays.map { it.id }
         nextId = ids.max() + 1
         // Tidak disimpan ulang: klip yang hilang sementara tetap ada di berkas sampai ada editan baru.
         history = History(loaded.timeline)
@@ -268,6 +277,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             is Selection.ClipItem -> timeline.delete(timeline.clips.indexOfFirst { it.id == current.id })
             is Selection.Text -> timeline.removeText(current.id)
             is Selection.Sticker -> timeline.removeSticker(current.id)
+            is Selection.Overlay -> timeline.removeOverlay(current.id)
             Selection.Music -> timeline.copy(music = null)
             Selection.None -> return
         }
@@ -333,6 +343,54 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         apply(timeline.setTransition(index, type), positionMs)
     }
 
+    fun addOverlay(uri: Uri) {
+        if (timeline.clips.isEmpty() || exporter.isBusy) return
+        pause()
+        viewModelScope.launch {
+            keepAccess(uri)
+            val id = nextId++
+            val clip = withContext(Dispatchers.IO) { loadClip(getApplication(), uri, id) }
+            if (clip == null) {
+                message = "Video itu tidak bisa dibaca."
+                return@launch
+            }
+            val next = timeline.addOverlay(clip, id, positionMs)
+            if (next == null) {
+                message = "Tidak ada tempat untuk video lapis di sini. Geser garis putih ke bagian yang kosong."
+            } else {
+                apply(next, positionMs)
+                selection = Selection.Overlay(id)
+            }
+        }
+    }
+
+    fun updateOverlay(id: Long, edit: (OverlayClip) -> OverlayClip) = apply(timeline.updateOverlay(id, edit), positionMs)
+
+    /** Menyamakan pemutar video lapis dengan posisi timeline. [force] memaksa pindah posisi (saat digeser/seek). */
+    private fun syncOverlay(force: Boolean = false) {
+        val item = timeline.overlays.firstOrNull { it.isVisibleAt(positionMs) }
+        activeOverlay = item
+        if (item == null) {
+            if (overlayPlayer.playWhenReady) overlayPlayer.pause()
+            return
+        }
+        val target = item.sourceTime(positionMs).coerceIn(0, item.sourceDurationMs)
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (loadedOverlay?.id != item.id || loadedOverlay?.uri != item.uri) {
+            overlayPlayer.setMediaItem(MediaItem.fromUri(item.uri))
+            overlayPlayer.prepare()
+            overlayPlayer.seekTo(target)
+            lastOverlaySeek = now
+        } else if (force || (now - lastOverlaySeek > MUSIC_RESYNC_COOLDOWN_MS &&
+                kotlin.math.abs(overlayPlayer.currentPosition - target) > MUSIC_DRIFT_MS)
+        ) {
+            overlayPlayer.seekTo(target)
+            lastOverlaySeek = now
+        }
+        loadedOverlay = item
+        overlayPlayer.playWhenReady = isPlaying
+    }
+
     fun setSpeed(speed: Float) {
         val current = selection as? Selection.ClipItem ?: return
         val index = timeline.clips.indexOfFirst { it.id == current.id }
@@ -380,6 +438,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         // Posisi pemutar dihitung di video sumber, jadi dikali kecepatan klip.
         player.seekTo(cursor.index, (cursor.offsetMs * timeline.clips[cursor.index].speed).toLong())
         applyPreviewFilter()
+        syncOverlay(force = true)
     }
 
     private fun edit(next: Timeline, newPosition: Long) {
@@ -417,6 +476,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         player.volume = timeline.videoVolume
         applyPreviewFilter()
         syncMusic()
+        syncOverlay(force = true)
     }
 
     private fun updateMusic() {
@@ -500,6 +560,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
      */
     private fun refreshPlaying() {
         isPlaying = player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
+        if (activeOverlay != null) overlayPlayer.playWhenReady = isPlaying
     }
 
     private fun syncPosition() {
@@ -520,6 +581,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         exporter.release()
         player.release()
         musicPlayer.release()
+        overlayPlayer.release()
     }
 
     private companion object {
