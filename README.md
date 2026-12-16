@@ -12,8 +12,8 @@ Selanjutnya pakai menu **Pengaturan > Cek pembaruan** di aplikasi.
 - [x] 3. Simpan proyek, catatan crash, pengaturan ekspor
 - [x] 4a. Penataan UI, teks, musik
 - [x] 4b-1. Filter
-- [ ] 4b-2. Kecepatan
-- [ ] 4b-3. Transisi dan stiker
+- [x] 4b-2. Kecepatan
+- [x] 4b-3. Transisi dan stiker (v0.8.1; pratinjau tetap ExoPlayer, bunyi "tuk" kecil di sambungan klip dibiarkan)
 - [ ] 5. Keyframe, chroma key, masking, layer
 - [ ] 6. Subtitle otomatis dan hapus latar
 
