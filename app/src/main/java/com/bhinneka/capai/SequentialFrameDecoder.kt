@@ -70,7 +70,8 @@ class SequentialFrameDecoder(
                 setupGl()
                 val track = openTrack()
                 val format = extractor.getTrackFormat(track)
-                rotation = if (format.containsKey(MediaFormat.KEY_ROTATION)) format.getInteger(MediaFormat.KEY_ROTATION) else 0
+                // Putaran sudah dimasukkan MediaCodec ke matriks SurfaceTexture; menerapkannya lagi membuat gambar miring 90 derajat.
+                rotation = 0
                 buildVertices()
                 val st = SurfaceTexture(texture)
                 st.setOnFrameAvailableListener({ frameLatch.countDown() }, callbackHandler)
