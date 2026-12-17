@@ -157,7 +157,7 @@ class SequentialFrameDecoder(
         )
         val fragment = compile(
             GLES20.GL_FRAGMENT_SHADER,
-            "#extension GL_OES_EGL_image_external : require\\n" +
+            "#extension GL_OES_EGL_image_external : require\n" +
                 "precision mediump float; varying vec2 vTex; uniform samplerExternalOES sTexture;" +
                 "void main(){ gl_FragColor = texture2D(sTexture, vTex); }",
         )
