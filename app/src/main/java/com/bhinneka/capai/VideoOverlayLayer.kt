@@ -11,7 +11,7 @@ import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.StaticOverlaySettings
 
 /**
- * Video lapis untuk satu klip saat ekspor, digambar sebagai bitmap per frame (sekitar 20 frame per detik)
+ * Video lapis untuk satu klip saat ekspor, digambar sebagai bitmap per frame (sekitar 30 frame per detik)
  * di posisi dan ukurannya. Lebih lambat dari decoder biasa, tetapi tidak bergantung pada compositor Media3.
  */
 @OptIn(UnstableApi::class)
@@ -30,12 +30,16 @@ class VideoOverlayLayer(
     private var shownKey: Pair<Long, Long>? = null
     private var retriever: MediaMetadataRetriever? = null
     private var retrieverUri: String? = null
+    private val decoders = HashMap<Long, SequentialFrameDecoder>()
+    private val failed = HashSet<Long>()
 
     private fun update(presentationTimeUs: Long) {
         val first = firstUs ?: presentationTimeUs.also { firstUs = it }
         val position = clipStartMs + (presentationTimeUs - first) / 1000
         val item = overlays.firstOrNull { position >= it.startMs && position < it.endMs }
         current = item
+        // Decoder lapis yang sudah lewat dilepas supaya tidak menumpuk.
+        decoders.keys.filter { it != item?.id }.forEach { decoders.remove(it)?.close() }
         if (item == null) {
             bitmap = blank
             shownKey = null
@@ -52,6 +56,19 @@ class VideoOverlayLayer(
     private fun frameAt(item: OverlayClip, sourceMs: Long): Bitmap? {
         val width = (item.size * outputWidth).toInt().coerceAtLeast(2)
         val height = (width.toLong() * item.height / item.width).toInt().coerceAtLeast(2)
+        if (item.id !in failed) {
+            try {
+                val decoder = decoders.getOrPut(item.id) {
+                    SequentialFrameDecoder(appContext, Uri.parse(item.uri), sourceMs, width, height)
+                }
+                decoder.frameAt(sourceMs)?.let { return it }
+            } catch (e: Exception) {
+                // Decoder berurutan gagal di perangkat ini; pakai cara lambat yang pasti jalan.
+                CrashLog.record(appContext, "Video lapis", "Decoder berurutan gagal, pakai cara lambat: ${e.stackTraceToString()}")
+                failed += item.id
+                decoders.remove(item.id)?.close()
+            }
+        }
         return try {
             if (retrieverUri != item.uri) {
                 retriever?.release()
@@ -69,6 +86,14 @@ class VideoOverlayLayer(
         }
     }
 
+    override fun release() {
+        decoders.values.forEach { it.close() }
+        decoders.clear()
+        retriever?.release()
+        retriever = null
+        super.release()
+    }
+
     override fun getBitmap(presentationTimeUs: Long): Bitmap {
         update(presentationTimeUs)
         return bitmap
@@ -84,6 +109,6 @@ class VideoOverlayLayer(
     }
 
     private companion object {
-        const val STEP_MS = 50L
+        const val STEP_MS = 33L
     }
 }
