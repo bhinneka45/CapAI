@@ -7,12 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.Effect
-import androidx.media3.common.C
 import androidx.media3.common.MediaItem
-import androidx.media3.common.OverlaySettings
-import androidx.media3.common.VideoCompositorSettings
-import androidx.media3.common.util.Size
-import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.ChannelMixingAudioProcessor
@@ -155,6 +150,8 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
         val encode = attempt.videoMimeType != null
         // Volume diatur hanya kalau memang perlu, supaya audio asli tidak diolah sia-sia.
         val mixing = encode && (timeline.music != null || timeline.videoVolume != 1f)
+        // Video lapis digambar sebagai lapisan per klip (bukan lewat compositor Media3, yang tidak menampilkannya di HP ini).
+        val overlays = if (encode) usableOverlays(timeline) else emptyList()
         val items = task.clips.mapIndexed { index, clip ->
             val media = MediaItem.Builder().setUri(clip.uri)
             if (clip.isTrimmed) {
@@ -180,6 +177,9 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
                     (index > 0 && task.clips[index - 1].transition != TransitionType.NONE)
                 // Penutup transisi paling akhir supaya menutupi teks dan stiker juga.
                 val layers = buildList<TextureOverlay> {
+                    if (overlays.any { it.startMs < end && it.endMs > start }) {
+                        add(VideoOverlayLayer(context, start, overlays, width, height))
+                    }
                     if (texts.isNotEmpty() || stickers.isNotEmpty()) add(TimelineTextOverlay(start, texts, stickers, width, height))
                     if (hasFade) add(FadeOverlay(timeline, index, width, height))
                 }
@@ -207,11 +207,8 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
                 .build()
             sequences += EditedMediaItemSequence.withAudioFrom(listOf(item))
         }
-        val overlays = if (encode) usableOverlays(timeline) else emptyList()
-        if (overlays.isNotEmpty()) sequences += overlaySequence(overlays)
         return Composition.Builder(sequences)
             .setHdrMode(attempt.hdrMode)
-            .apply { if (overlays.isNotEmpty()) setVideoCompositorSettings(OverlayCompositor(overlays, width, height)) }
             .build()
     }
 
@@ -227,49 +224,6 @@ class Exporter(private val context: Context, private val scope: CoroutineScope) 
                 cursor = end
                 item.copy(startMs = start, endMs = end, sourceStartMs = item.sourceStartMs + (start - item.startMs))
             }
-        }
-    }
-
-    private fun overlaySequence(overlays: List<OverlayClip>): EditedMediaItemSequence {
-        val builder = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_VIDEO))
-        var cursor = 0L
-        overlays.forEach { item ->
-            if (item.startMs > cursor) builder.addGap((item.startMs - cursor) * 1000)
-            val media = MediaItem.Builder()
-                .setUri(item.uri)
-                .setClippingConfiguration(
-                    MediaItem.ClippingConfiguration.Builder()
-                        .setStartPositionMs(item.sourceTime(item.startMs))
-                        .setEndPositionMs(item.sourceTime(item.endMs))
-                        .build(),
-                )
-                .build()
-            builder.addItem(EditedMediaItem.Builder(media).setRemoveAudio(true).build())
-            cursor = item.endMs
-        }
-        return builder.build()
-    }
-
-    /** Menaruh video lapis di posisi dan ukurannya; di luar waktu tampilnya dibuat transparan. */
-    private class OverlayCompositor(
-        private val overlays: List<OverlayClip>,
-        private val outputWidth: Int,
-        private val outputHeight: Int,
-    ) : VideoCompositorSettings {
-        override fun getOutputSize(inputSizes: List<Size>): Size = Size(outputWidth, outputHeight)
-
-        override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): OverlaySettings {
-            if (inputId == 0) return StaticOverlaySettings.Builder().build()
-            val time = presentationTimeUs / 1000
-            val item = overlays.firstOrNull { time >= it.startMs && time < it.endMs }
-                ?: return StaticOverlaySettings.Builder().setAlphaScale(0f).build()
-            // Bingkai video lapis direntangkan memenuhi layar lalu diskalakan; rasionya dijaga lewat skala Y.
-            val scaleX = item.size
-            val scaleY = item.size * outputWidth / outputHeight * item.height / item.width
-            return StaticOverlaySettings.Builder()
-                .setScale(scaleX, scaleY)
-                .setBackgroundFrameAnchor(item.x * 2f - 1f, 1f - item.y * 2f)
-                .build()
         }
     }
 
